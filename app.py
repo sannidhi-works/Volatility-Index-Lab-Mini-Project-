@@ -18,6 +18,27 @@ from marketlab.options import black_scholes, implied_volatility, monte_carlo
 
 st.set_page_config(page_title="NIFTY Volatility Terminal", layout="wide")
 
+st.markdown("""
+<style>
+:root { color-scheme: dark; }
+.stApp { background: #080d13; color: #d8e1e8; }
+[data-testid="stHeader"] { background: rgba(8,13,19,.94); }
+[data-testid="stSidebar"] { background: #0d151e; border-right: 1px solid #263442; }
+[data-testid="stMetric"] { background: #101b25; border: 1px solid #263746; padding: 14px 16px; border-radius: 4px; }
+[data-testid="stMetricLabel"] { color: #8fa6b8; }
+[data-testid="stMetricValue"] { color: #f1f5f8; }
+.stTabs [data-baseweb="tab-list"] { gap: 4px; border-bottom: 1px solid #263746; }
+.stTabs [data-baseweb="tab"] { color: #91a7b8; background: #101923; border-radius: 3px 3px 0 0; }
+.stTabs [aria-selected="true"] { color: #ffb84d !important; border-bottom: 2px solid #ffb84d; }
+[data-testid="stDataFrame"], [data-testid="stTable"] { border: 1px solid #263746; }
+.stButton button, .stDownloadButton button, .stLinkButton a { border-radius: 3px; }
+hr { border-color: #263746; }
+h1, h2, h3 { letter-spacing: .01em; }
+.terminal-kicker { color: #ffb84d; font: 600 11px ui-monospace, monospace; letter-spacing: .14em; text-transform: uppercase; }
+.news-meta { color: #8fa6b8; font: 11px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; }
+</style>
+""", unsafe_allow_html=True)
+
 
 @st.cache_data(max_entries=3, show_spinner="Preparing sessions and fitting forecasts…")
 def compute(prices, news_bytes, horizon, refit_interval):
