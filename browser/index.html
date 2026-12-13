@@ -27,7 +27,7 @@
     try {
       const [runtime, response] = await Promise.all([
         import("https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js"),
-        fetch("./app-files.json"),
+        fetch("./app-files.json?build=" + Date.now(), { cache: "no-store" }),
       ]);
       if (!response.ok) throw new Error("App files unavailable");
       const files = await response.json();
