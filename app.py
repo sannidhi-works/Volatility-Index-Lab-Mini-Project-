@@ -148,6 +148,47 @@ def render_headline():
         st.bar_chart(cues, x="Cue", y="Matched keywords")
 
 
+
+def render_news():
+    st.subheader("Live market headlines")
+    st.caption("Public RSS headlines and publisher-provided excerpts, refreshed on a schedule. These are not NSE price data or investment recommendations.")
+    path = Path(__file__).resolve().parent / "news.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        items = payload.get("items", [])
+        updated = payload.get("updated_at", "Update time unavailable")
+    except (OSError, ValueError, TypeError):
+        items, updated = [], "Feed file not available in this deployment"
+    st.markdown(f'<div class="terminal-kicker">FEED STATUS · {updated}</div>', unsafe_allow_html=True)
+    if not items:
+        st.warning("No feed items are available yet. The panel will populate after the scheduled collector runs.")
+        return
+    sources = sorted({item.get("source", "News feed") for item in items})
+    selected = st.selectbox("Source", ["All sources"] + sources, key="news_source_filter")
+    filtered = [item for item in items if selected == "All sources" or item.get("source") == selected]
+    st.caption(f"{len(filtered)} headlines · RSS excerpts only · Open the publisher page for full reporting")
+    for index, item in enumerate(filtered[:24]):
+        title = str(item.get("title", "Untitled headline"))[:300]
+        summary = str(item.get("summary", "")).strip()[:650]
+        source = str(item.get("source", "News feed"))
+        language = str(item.get("language", "English"))
+        published = str(item.get("published_at", "Time not supplied"))
+        link = str(item.get("link", ""))
+        st.markdown(f'<div class="news-meta">{source} · {language} · {published}</div>', unsafe_allow_html=True)
+        st.markdown(f"**{title}**")
+        if summary:
+            st.write(summary)
+        st.caption("Beginner note: identify the company, event and time horizon; then verify the details against the full report and official exchange filings before interpreting market impact.")
+        if link.startswith("https://"):
+            st.link_button("Read original report ↗", link, key=f"news_source_{index}")
+        encoded = quote(title + (". " + summary if summary else ""))
+        targets = [("हिन्दी", "hi"), ("ಕನ್ನಡ", "kn"), ("தமிழ்", "ta"), ("తెలుగు", "te")]
+        cols = st.columns(4)
+        for col, (label, code) in zip(cols, targets):
+            col.link_button(label, f"https://translate.google.com/?sl=auto&tl={code}&text={encoded}&op=translate")
+        st.divider()
+
+
 def render_options(spot, forecast_inputs):
     st.subheader("European option pricing")
     st.caption("Black–Scholes–Merton uses a continuous dividend yield and calendar-time expiry. Pick an annualized volatility assumption for the pricing scenario.")
