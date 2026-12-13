@@ -166,29 +166,82 @@ def evaluate(frame, market_columns, horizon, refit_interval=35, holdout_fraction
                       pd.DataFrame(direction_rows).set_index("Signal"))
 
 
-def volatility_backtest(frame, oneday, target_vol, cost_bps, exposure_cap):
-    """Set exposure at the prior close, enter at the next open and exit at the close."""
+def volatility_backtest(frame, forecasts, target_vol, cost_bps, exposure_cap):
+    """Compare simple intraday NIFTY exposure rules using only prior-close information.
+
+    Signals are observed at session t close and applied to session t+1 open-to-close
+    returns. Overnight gaps are intentionally excluded from every strategy.
+    """
     if "open" not in frame or frame["open"].isna().any():
-        raise ValueError("Supply open prices for every market session to run the backtest.")
-    next_intraday = (frame["close"] / frame["open"] - 1).shift(-1).reindex(oneday.index)
-    actual_sessions = frame.index.to_series().shift(-1).reindex(oneday.index)
-    weights = pd.DataFrame(index=oneday.index)
-    weights["Constant exposure"] = min(1.0, exposure_cap)
-    weights[PRICE] = (target_vol / np.sqrt(oneday[PRICE])).clip(upper=exposure_cap)
-    weights[FUSED] = (target_vol / np.sqrt(oneday[FUSED])).clip(upper=exposure_cap)
-    round_trip_cost = (2 + next_intraday) * cost_bps * 1e-4
-    returns = weights.mul(next_intraday - round_trip_cost, axis=0)
-    if (returns <= -1).any().any():
-        raise ValueError("A modeled position lost 100% or more. Reduce exposure or check the input prices.")
-    returns.index = actual_sessions.to_numpy()
-    equity = (1 + returns).cumprod()
-    drawdown = equity / equity.cummax().clip(lower=1) - 1
-    standard = returns.std()
-    summary = pd.DataFrame({
-        "Net cumulative return": equity.iloc[-1] - 1,
-        "Annualized volatility": standard * np.sqrt(TRADING_DAYS),
-        "Worst drawdown": drawdown.min(),
-        "Sharpe (zero cash rate)": returns.mean() / standard.replace(0, np.nan) * np.sqrt(TRADING_DAYS),
-        "Mean exposure": weights.mean(),
-    })
-    return equity, summary
+        raise ValueError("Upload valid Open and Close values for every market session to run this backtest.")
+    if "close" not in frame or frame["close"].isna().any():
+        raise ValueError("Upload valid Close values for every market session to run this backtest.")
+    if PRICE not in forecasts:
+        raise ValueError("The market-only volatility forecast is not available for this backtest.")
+    if target_vol <= 0 or cost_bps < 0 or exposure_cap <= 0:
+        raise ValueError("Risk target and exposure cap must be positive; transaction costs cannot be negative.")
+
+    dates = forecasts.index.intersection(frame.index)
+    if len(dates) < 25:
+        raise ValueError("At least 25 usable forecast dates are needed for this backtest.")
+
+    # Use the next session's intraday move; no same-day information leaks into the signal.
+    intraday_return = frame["close"].div(frame["open"]).sub(1)
+    next_return = intraday_return.shift(-1).reindex(dates)
+    next_session = pd.Series(frame.index, index=frame.index).shift(-1).reindex(dates)
+    valid = next_return.notna() & next_session.notna()
+    dates = dates[valid.to_numpy()]
+    next_return = next_return.loc[dates]
+    next_session = next_session.loc[dates]
+    if len(dates) < 25:
+        raise ValueError("Not enough complete next-session Open/Close observations to compare strategies.")
+
+    close = frame["close"].astype(float)
+    sma20 = close.rolling(20, min_periods=20).mean()
+    sma50 = close.rolling(50, min_periods=50).mean()
+    trend_on = (close.gt(sma20) & sma20.gt(sma50)).reindex(dates).fillna(False).astype(float)
+
+    predicted_sigma = np.sqrt(forecasts.loc[dates, PRICE].clip(lower=1e-8))
+    vol_exposure = (target_vol / predicted_sigma).clip(lower=0, upper=exposure_cap)
+
+    weights = pd.DataFrame(index=dates)
+    weights["Always long (intraday)"] = 1.0
+    weights["20/50 trend filter"] = trend_on
+    weights["Volatility-targeted exposure"] = vol_exposure
+    weights["Trend + volatility sizing"] = trend_on * vol_exposure
+
+    gross = pd.Series(next_return.to_numpy(dtype=float), index=dates)
+    round_trip_cost = 2 * cost_bps * 1e-4
+    net_returns = weights.mul(gross, axis=0) - weights * round_trip_cost
+    if (net_returns <= -1).any().any():
+        raise ValueError("A modeled strategy lost 100% or more in one session. Check the input prices and exposure cap.")
+
+    next_session.index = dates
+    net_returns.index = pd.DatetimeIndex(next_session.to_numpy())
+    weights.index = net_returns.index
+    equity = (1 + net_returns).cumprod()
+    drawdown = equity.div(equity.cummax().clip(lower=1)) - 1
+    rows = []
+    for strategy in weights.columns:
+        returns = net_returns[strategy]
+        active = weights[strategy].gt(0)
+        standard = returns.std(ddof=1)
+        rows.append({
+            "Strategy": strategy,
+            "Net return (%)": (equity[strategy].iloc[-1] - 1) * 100,
+            "Annualized volatility (%)": standard * np.sqrt(252) * 100 if pd.notna(standard) else 0.0,
+            "Maximum drawdown (%)": drawdown[strategy].min() * 100,
+            "Sharpe ratio (rough)": (returns.mean() / standard * np.sqrt(252)) if pd.notna(standard) and standard > 0 else np.nan,
+            "Winning active sessions (%)": (returns.loc[active].gt(0).mean() * 100) if active.any() else np.nan,
+            "Average exposure (%)": weights[strategy].mean() * 100,
+            "Active sessions": int(active.sum()),
+        })
+    summary = pd.DataFrame(rows).set_index("Strategy")
+    details = pd.DataFrame({
+        "Next-session intraday return (%)": gross.to_numpy() * 100,
+        "Always long exposure": weights["Always long (intraday)"].to_numpy(),
+        "Trend filter exposure": weights["20/50 trend filter"].to_numpy(),
+        "Volatility-targeted exposure": weights["Volatility-targeted exposure"].to_numpy(),
+        "Trend + volatility exposure": weights["Trend + volatility sizing"].to_numpy(),
+    }, index=net_returns.index)
+    return equity, summary, details
