@@ -149,6 +149,34 @@ def render_headline():
 
 
 
+
+def headline_context(title, summary):
+    """Conservative rule-based explainer; it does not infer a buy/sell signal."""
+    text = (title + " " + summary).casefold()
+    rules = [
+        (("rbi", "repo rate", "interest rate", "inflation", "monetary policy", "central bank"),
+         "Policy and rates: changes in rates or inflation can affect borrowing costs, bond yields and sector valuations. Check the actual policy decision and its effective date."),
+        (("earnings", "results", "profit", "revenue", "quarter", "guidance"),
+         "Company results: compare revenue, profit margins and management guidance with the previous period and market expectations. A headline alone does not show whether results beat expectations."),
+        (("fii", "fpi", "dii", "foreign investors", "fund flows"),
+         "Investor flows: institutional buying or selling can influence short-term demand and liquidity. Flow data by itself does not establish a durable trend."),
+        (("ipo", "listing", "public issue", "subscription"),
+         "IPO activity: distinguish subscription demand, issue pricing and post-listing performance. Strong subscription does not guarantee listing gains."),
+        (("crude", "oil price", "commodity", "gold", "metal"),
+         "Commodities: price moves can help producers and hurt users of the same input. Check which sectors have direct cost or revenue exposure."),
+        (("vix", "volatility", "options", "derivative", "futures"),
+         "Market risk: volatility measures the expected or realized size of price swings, not their direction. Check expiry, liquidity and the underlying index before interpreting derivatives data."),
+        (("tariff", "trade", "geopolit", "global market", "wall street", "fed"),
+         "Global factors: overseas markets, trade policy and currency moves can affect risk appetite and Indian companies differently. Identify the specific transmission channel before drawing a conclusion."),
+        (("merger", "acquisition", "buyback", "dividend", "split", "bonus"),
+         "Corporate action: verify the exchange filing, record date, terms and funding. The headline may omit conditions that determine the actual shareholder impact."),
+    ]
+    for terms, explanation in rules:
+        if any(term in text for term in terms):
+            return explanation
+    return "General market context: identify the company or index affected, the reported event, its timing and the source document. The direction and size of any price impact cannot be inferred from this headline alone."
+
+
 def render_news():
     st.subheader("Live market headlines")
     st.caption("Public RSS headlines and publisher-provided excerpts, refreshed on a schedule. These are not NSE price data or investment recommendations.")
@@ -178,7 +206,8 @@ def render_news():
         st.markdown(f"**{title}**")
         if summary:
             st.write(summary)
-        st.caption("Beginner note: identify the company, event and time horizon; then verify the details against the full report and official exchange filings before interpreting market impact.")
+        st.markdown("**What it may mean:** " + headline_context(title, summary))
+        st.caption("Rule-based educational context, not a forecast or recommendation. Verify the full report and official exchange filing.")
         if link.startswith("https://"):
             st.link_button("Read original report ↗", link, key=f"news_source_{index}")
         encoded = quote(title + (". " + summary if summary else ""))
