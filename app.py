@@ -151,7 +151,7 @@ def render_forecast(market, evaluation, signal_source, horizon):
 
     st.markdown("### NIFTY at a glance")
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Latest close", f"₹{spot:,.2f}", help=f"Last close available in the uploaded file: {last_date:%d %b %Y}.")
+    c1.metric("Latest close", f"{spot:,.2f} pts", help=f"Last close available in the uploaded file: {last_date:%d %b %Y}.")
     c2.metric("Previous session", f"{one_day_pct:+.2f}%", help="Percentage change from the previous trading session.")
     c3.metric("Last 5 sessions", f"{five_day_pct:+.2f}%", help="Percentage change over approximately one trading week.")
     c4.metric("Last 20 sessions", f"{twenty_day_pct:+.2f}%", help="Percentage change over approximately one trading month.")
@@ -205,7 +205,7 @@ def render_forecast(market, evaluation, signal_source, horizon):
     up_col, vol_col, move_col = st.columns(3)
     up_col.metric(f"Model chance of a higher close ({horizon} sessions)", f"{probability_up:.1%}")
     vol_col.metric("Forecast annualized volatility", f"{annualized_vol:.1%}")
-    move_col.metric(f"Approx. 1σ move scale ({horizon} sessions)", f"±{expected_move_pct:.2%} / ±₹{expected_move_points:,.0f}")
+    move_col.metric(f"Approx. 1σ move scale ({horizon} sessions)", f"±{expected_move_pct:.2%} / ±{expected_move_points:,.0f} pts")
     st.markdown(f"**Directional read: {direction_read}.** {direction_detail}")
     st.caption("The probability is produced by a historical classifier; it is not a guaranteed chance of profit. The volatility forecast estimates the size of possible moves, not their direction.")
 
@@ -223,7 +223,7 @@ def render_forecast(market, evaluation, signal_source, horizon):
     }, index=labels)
     st.markdown("#### Forecast risk-range graph")
     st.caption("The middle line is the latest close. The outer lines show illustrative possible movement bands. This is a risk range, not a predicted path that NIFTY is expected to follow.")
-    st.line_chart(forward, y_label="Illustrative NIFTY level (₹)", x_label="Future trading session",
+    st.line_chart(forward, y_label="Illustrative NIFTY level (index points)", x_label="Future trading session",
                   height=360)
     range_table = pd.DataFrame({
         "Trading session": labels,
@@ -233,8 +233,8 @@ def render_forecast(market, evaluation, signal_source, horizon):
         "Upper 95% range": spot + two_sigma,
     })
     st.dataframe(range_table.style.format({
-        "Lower 68% range": "₹{:,.0f}", "Upper 68% range": "₹{:,.0f}",
-        "Lower 95% range": "₹{:,.0f}", "Upper 95% range": "₹{:,.0f}",
+        "Lower 68% range": "{:,.0f} pts", "Upper 68% range": "{:,.0f} pts",
+        "Lower 95% range": "{:,.0f} pts", "Upper 95% range": "{:,.0f} pts",
     }), hide_index=True, width="stretch")
     st.caption(
         "The ranges assume volatility stays broadly similar and the expected return is zero. "
@@ -303,27 +303,116 @@ def render_forecast(market, evaluation, signal_source, horizon):
         st.caption("News-model comparison is hidden because this upload contains market prices but no timestamped historical headlines. That avoids showing a meaningless text-only comparison.")
 
 def render_headline():
-    st.subheader("Headline signals")
-    st.caption("The headline tool uses a keyword baseline. Uploaded transformer scores feed the forecast after timestamp alignment.")
-    headline = st.text_input("Financial headline", value="Earnings ke baad shares mein tezi", max_chars=600)
-    if headline.strip():
-        signal = analyze_headline(headline)
-        c1, c2, c3 = st.columns(3)
-        score = signal["score"]
-        sentiment = "Positive" if score > 0 else "Negative" if score < 0 else "Neutral or no match"
-        c1.metric("Sentiment", sentiment)
-        c2.metric("Event", ", ".join(signal["events"]) or "No match")
-        c3.metric("Language", signal["language"])
-        if signal["evidence"]:
-            st.write("Matched sentiment cues · " + ", ".join(signal["evidence"]))
-        st.write(f"Sentiment score {score:+.2f} on a scale from −1 to +1.")
-        cues = pd.DataFrame({
-            "Cue": ["Positive", "Negative"],
-            "Matched keywords": [signal["positive_count"], signal["negative_count"]],
-        })
-        st.bar_chart(cues, x="Cue", y="Matched keywords")
+    st.subheader("Understand a market headline")
+    st.write(
+        "Use this page to translate a financial headline into the event behind it, the possible "
+        "market transmission channel and the facts worth checking before forming a view on NIFTY."
+    )
+    news_path = Path(__file__).resolve().parent / "news.json"
+    try:
+        payload = json.loads(news_path.read_text(encoding="utf-8"))
+        items = payload.get("items", [])
+        refreshed = payload.get("updated_at", "Not available")
+    except (OSError, ValueError, TypeError):
+        items, refreshed = [], "News feed not available"
 
+    mode = st.radio(
+        "Headline source",
+        ["Choose a live news headline", "Paste a headline"],
+        horizontal=True,
+        key="headline_source_mode",
+    )
+    title, summary, source, published, link = "", "", "", "", ""
+    if mode == "Choose a live news headline":
+        if not items:
+            st.warning("The live news feed has no headlines at the moment. Choose “Paste a headline” to analyse one yourself.")
+            return
+        options = list(range(min(len(items), 48)))
+        chosen = st.selectbox(
+            "Select a recent headline",
+            options,
+            format_func=lambda i: f"{items[i].get('source', 'News')} · {items[i].get('title', 'Untitled')[:105]}",
+            key="headline_live_selection",
+        )
+        item = items[chosen]
+        title = str(item.get("title", "")).strip()
+        summary = str(item.get("summary", "")).strip()
+        source = str(item.get("source", "News publisher"))
+        published = str(item.get("published_at", "Publication time not supplied"))
+        link = str(item.get("link", ""))
+        st.caption(f"Feed refreshed: {refreshed}")
+    else:
+        title = st.text_area(
+            "Paste the headline",
+            placeholder="Example: RBI keeps the repo rate unchanged...",
+            max_chars=600,
+            key="headline_manual_text",
+        ).strip()
+        summary = st.text_area(
+            "Optional article summary or extra context",
+            placeholder="Paste a short excerpt if available. Avoid pasting the entire article.",
+            max_chars=1200,
+            key="headline_manual_summary",
+        ).strip()
+        source = "User-provided text"
+        published = "Not supplied"
 
+    if not title:
+        st.info("Select a live headline or paste one above to see its explanation.")
+        return
+
+    st.divider()
+    st.markdown(f"### {title}")
+    st.caption(f"{source} · {published}")
+    if summary:
+        st.write(summary)
+    if link.startswith("https://"):
+        st.link_button("Open original publisher report", link)
+
+    combined = f"{title}. {summary}"
+    signal = analyze_headline(combined)
+    context = headline_context(title, summary)
+    has_cues = bool(signal["evidence"])
+    sentiment = (
+        "Positive language cues" if signal["score"] > 0
+        else "Negative language cues" if signal["score"] < 0
+        else "No clear sentiment cue detected"
+    )
+    event = ", ".join(signal["events"]) if signal["events"] else "No event category confidently matched"
+    sentiment_col, event_col, language_col = st.columns(3)
+    sentiment_col.metric("Headline tone (keyword screen)", sentiment)
+    event_col.metric("Possible event category", event)
+    language_col.metric("Script / language cues", signal["language"])
+
+    if has_cues:
+        st.caption(
+            f"Detected words: {', '.join(signal['evidence'])}. "
+            "The score is a simple balance of matched positive and negative words; it is not a confidence score."
+        )
+    else:
+        st.caption(
+            "The simple dictionary did not find a recognised positive or negative word. "
+            "That does not mean the story is neutral or unimportant."
+        )
+
+    st.markdown("### Why might this matter to the market?")
+    st.write(context)
+    st.markdown("### What should a NIFTY trader verify?")
+    st.markdown("""
+    1. **Primary source:** open the exchange filing, RBI release, company announcement or original data behind the story.
+    2. **Expectation vs surprise:** markets react to how the news differs from what investors already expected—not simply whether the headline sounds good or bad.
+    3. **Index connection:** check whether the companies or sectors involved have meaningful weight in NIFTY 50. A company-specific headline may barely affect the index.
+    4. **Price confirmation:** compare NIFTY's move, market breadth, volume and India VIX before assuming the headline is driving the market.
+    """)
+    st.warning(
+        "This is an educational headline-reading aid. It uses a small keyword dictionary and fixed event explanations; "
+        "it does not understand the full article, measure the actual market reaction, or produce a buy/sell recommendation."
+    )
+    encoded = quote(combined)
+    targets = [("हिन्दी", "hi"), ("ಕನ್ನಡ", "kn"), ("தமிழ்", "ta"), ("తెలుగు", "te")]
+    cols = st.columns(4)
+    for col, (label, code) in zip(cols, targets):
+        col.link_button(label, f"https://translate.google.com/?sl=auto&tl={code}&text={encoded}&op=translate")
 
 
 def headline_context(title, summary):
@@ -396,11 +485,11 @@ def render_news():
 
 def render_options(spot, forecast_inputs):
     st.subheader("European option pricing")
-    st.caption("Black–Scholes–Merton uses a continuous dividend yield and calendar-time expiry. Pick an annualized volatility assumption for the pricing scenario.")
-    spot = st.number_input("Underlying spot (₹)", min_value=0.01, value=spot)
+    st.caption("The NIFTY underlying and strike are quoted in index points. Option premiums and modeled payoffs are in Indian rupees per index unit. This is a simplified European-option pricing scenario.")
+    spot = st.number_input("Underlying spot (index points)", min_value=0.01, value=spot)
     left, middle, right = st.columns(3)
     kind = left.selectbox("Option type", ["Call", "Put"])
-    strike = left.number_input("Strike (₹)", min_value=max(spot * 0.001, 1e-12),
+    strike = left.number_input("Strike (index points)", min_value=max(spot * 0.001, 1e-12),
                                max_value=spot * 100, value=spot)
     days = middle.number_input("Calendar days to expiry", min_value=1, max_value=730, value=30)
     rate = middle.number_input("Risk-free rate (%)", min_value=-10.0, max_value=35.0, value=6.5) / 100
@@ -443,9 +532,9 @@ def render_options(spot, forecast_inputs):
         price_range = np.linspace(min(spot, strike) * 0.8, max(spot, strike) * 1.2, 120)
         intrinsic = np.maximum(price_range - strike if kind == "Call" else strike - price_range, 0)
         st.line_chart(pd.DataFrame({
-            "Underlying at expiry (₹)": price_range,
-            "Payoff less premium (₹)": intrinsic - analytic["Price"],
-        }), x="Underlying at expiry (₹)", y="Payoff less premium (₹)")
+            "Underlying at expiry (index points)": price_range,
+            "Option payoff less premium (₹)": intrinsic - analytic["Price"],
+        }), x="Underlying at expiry (index points)", y="Option payoff less premium (₹)")
         with st.expander("Risk-neutral martingale check"):
             st.latex(r"\mathbb{E}_{\mathbb{Q}}[e^{-(r-q)T} S_T] = S_0")
             st.write(f"Discounted total-return estimate ₹{martingale[0]:,.2f} · spot ₹{spot:,.2f}")
@@ -454,23 +543,92 @@ def render_options(spot, forecast_inputs):
 
 
 def render_backtest(market, predictions):
-    st.subheader("Volatility-targeted exposure")
-    st.caption("Forecast at the previous close. Enter at the next open and exit at that session’s close. Costs apply at both executions.")
-    risk_controls = st.columns(3)
-    risk_target = risk_controls[0].number_input("Annualized volatility target (%)", 1.0, 100.0, 12.0) / 100
-    cost = risk_controls[1].number_input("Cost per execution (bps)", 0.0, 100.0, 5.0)
-    cap = risk_controls[2].number_input("Maximum exposure (× capital)", 0.1, 3.0, 1.0)
+    st.subheader("Would a risk rule have helped?")
+    st.write(
+        "This historical simulation compares simple ways of holding NIFTY during each trading day's "
+        "open-to-close move. It helps answer: did reducing exposure during weak or high-volatility periods "
+        "improve the return-versus-drawdown trade-off?"
+    )
+    st.info(
+        "Important scope: signals are calculated using information available at the previous close. "
+        "Positions are entered at the next session's open and exited at that session's close. "
+        "Overnight price gaps are excluded from every strategy so the comparison is consistent."
+    )
+
+    controls = st.columns(3)
+    target_percent = controls[0].select_slider(
+        "Desired annual risk level",
+        options=[8, 10, 12, 15, 18, 20],
+        value=12,
+        help="The volatility level the risk-sizing rule aims for. Lower targets usually mean smaller positions.",
+    )
+    cost = controls[1].number_input(
+        "Estimated cost per order (basis points)",
+        min_value=0.0, max_value=50.0, value=5.0, step=0.5,
+        help="5 basis points = 0.05% for each buy or sell. The simulation charges both sides.",
+    )
+    cap = controls[2].select_slider(
+        "Maximum position size",
+        options=[0.5, 0.75, 1.0, 1.25, 1.5, 2.0],
+        value=1.0,
+        help="1.0 means 100% of the notional capital. Values above 1.0 use leverage and increase risk.",
+    )
+
     if "open" not in market or market["open"].isna().any():
-        st.info("The risk backtest needs an open price for every market session.")
-    else:
-        try:
-            equity, summary = volatility_backtest(market, predictions, risk_target, cost, cap)
-        except ValueError as error:
-            st.warning(str(error))
-        else:
-            st.line_chart(equity, y_label="Growth of ₹1")
-            st.dataframe(summary.round(4), width="stretch")
-            st.caption("Sizing uses the next-session close-to-close forecast as a risk proxy for the intraday position.")
+        st.error("Risk backtesting requires a valid Open and Close price for every uploaded NIFTY session.")
+        return
+    try:
+        equity, summary, daily = volatility_backtest(
+            market, predictions, target_percent / 100, cost, cap
+        )
+    except (ValueError, KeyError, TypeError) as error:
+        st.warning(str(error))
+        return
+
+    st.markdown("### 1. How did the strategies grow ₹100 of starting capital?")
+    growth = equity * 100
+    st.line_chart(growth, y_label="Hypothetical capital (₹)", x_label="Trading date", height=380)
+    st.caption("All strategies start at ₹100. The plotted values show the result of repeated open-to-close positions after the assumed transaction costs.")
+
+    st.markdown("### 2. Compare the results")
+    st.caption(
+        "Net return = total gain or loss after modeled costs. Maximum drawdown = largest fall from a previous peak. "
+        "Sharpe ratio is a rough return-per-unit-of-volatility measure; it is not a guaranteed reward score."
+    )
+    st.dataframe(summary.style.format({
+        "Net return (%)": "{:+.2f}%",
+        "Annualized volatility (%)": "{:.2f}%",
+        "Maximum drawdown (%)": "{:.2f}%",
+        "Sharpe ratio (rough)": "{:.2f}",
+        "Winning active sessions (%)": "{:.1f}%",
+        "Average exposure (%)": "{:.1f}%",
+        "Active sessions": "{:.0f}",
+    }), width="stretch")
+
+    st.markdown("### 3. What are the four approaches?")
+    st.markdown("""
+    - **Always long:** takes a full-size NIFTY position every session. This is the simple intraday benchmark.
+    - **20/50 trend filter:** takes a position only when the previous close is above both its 20-session and 50-session moving averages.
+    - **Volatility-targeted exposure:** reduces position size when the model expects larger price swings and increases it when expected volatility is lower, subject to the cap.
+    - **Trend + volatility sizing:** applies the trend filter and the volatility-based position size together.
+    """)
+    best_return = summary["Net return (%)"].idxmax()
+    lowest_drawdown = summary["Maximum drawdown (%)"].idxmax()
+    st.markdown(
+        f"**Highest historical net return:** {best_return}.  \n"
+        f"**Shallowest historical maximum drawdown:** {lowest_drawdown}."
+    )
+    st.caption(
+        "The highest-return strategy is not automatically the best choice: compare its drawdown, volatility "
+        "and exposure as well. Results are historical simulations, not live trading results."
+    )
+
+    with st.expander("What this backtest includes — and leaves out"):
+        st.markdown("""
+        **Included:** next-session Open-to-Close return, signals formed from the previous close, position-size cap, and a user-set cost on both entry and exit.
+
+        **Not included:** overnight gaps, bid–ask spreads beyond the assumed cost, market impact, taxes, brokerage minimums, futures lot sizes, margin calls, financing, slippage during volatile sessions or real order fills. It is a simplified educational comparison, not a broker-ready strategy.
+        """)
 
 
 with st.sidebar:
