@@ -94,7 +94,7 @@ def dm_test(actual, base, fused, horizon, refit_interval):
 
 def evaluate(frame, market_columns, horizon, refit_interval=35, holdout_fraction=0.30):
     """Evaluate forecasts as of each session close and compute the latest forecast."""
-    if horizon not in (1, 5) or refit_interval < 1 or not 0 < holdout_fraction < 1:
+    if horizon not in (1, 5) or refit_interval < 1 or not 0 < holdout_fraction <= 1:
         raise ValueError("Use a 1- or 5-session horizon and a valid evaluation window.")
     target = frame["return_1"].pow(2).rolling(horizon).mean().shift(-horizon) * TRADING_DAYS
     future_return = frame["return_1"].rolling(horizon).sum().shift(-horizon)
