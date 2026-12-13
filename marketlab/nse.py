@@ -20,7 +20,7 @@ INDEX_COLUMNS = {
     "Closing Index Value": "close",
     "Volume": "volume",
 }
-INDEX_HISTORY_COLUMNS = {"Date": "date", "Open": "open", "Close": "close"}
+INDEX_HISTORY_COLUMNS = {"Date": "date", "Open": "open", "High": "high", "Low": "low", "Close": "close"}
 OPTION_COLUMNS = {
     "TradDt": "session",
     "XpryDt": "expiry",
@@ -76,7 +76,7 @@ def _read_chunks(handle, columns):
 def _index_layout(columns):
     if {"Index Name", *INDEX_COLUMNS}.issubset(columns):
         return INDEX_COLUMNS, "%d-%m-%Y"
-    if {"Index Name", *INDEX_HISTORY_COLUMNS}.issubset(columns):
+    if {"Index Name", "Date", "Open", "Close"}.issubset(columns):
         return INDEX_HISTORY_COLUMNS, "mixed"
     return None
 
@@ -125,8 +125,9 @@ def normalize_index_reports(reports):
             for raw in _read_chunks(handle, supported):
                 rename, date_format = _index_layout(raw.columns)
                 raw = raw.rename(columns=rename)
-                if "volume" not in raw:
-                    raw["volume"] = pd.NA
+                for optional_column in ("volume", "high", "low"):
+                    if optional_column not in raw:
+                        raw[optional_column] = pd.NA
                 index = raw["Index Name"].str.strip().str.casefold()
                 nse = raw.loc[index.isin(["nifty 50", "india vix"])].copy()
                 if nse.empty:
@@ -135,9 +136,9 @@ def normalize_index_reports(reports):
                                                dayfirst=True).dt.strftime("%Y-%m-%d")
                 if nse["date"].isna().any():
                     raise ValueError(f"{name} contains an index row without a trading date.")
-                for col in ("open", "close", "volume"):
+                for col in ("open", "high", "low", "close", "volume"):
                     nse[col] = _number(nse[col])
-                sessions.append(nse.loc[index.eq("nifty 50"), ["date", "open", "close", "volume"]])
+                sessions.append(nse.loc[index.eq("nifty 50"), ["date", "open", "high", "low", "close", "volume"]])
                 volatility.append(nse.loc[index.eq("india vix"), ["date", "close"]].rename(columns={"close": "vix"}))
     if not sessions or all(part.empty for part in sessions):
         raise ValueError(
@@ -145,7 +146,7 @@ def normalize_index_reports(reports):
             "Upload the Nifty 50 Historical Index Data CSV or an NSE Daily Snapshot CSV."
         )
     market = pd.concat(sessions, ignore_index=True).groupby("date", as_index=False)
-    if market.nunique()[["open", "close", "volume"]].gt(1).any().any():
+    if market.nunique()[["open", "high", "low", "close", "volume"]].gt(1).any().any():
         raise ValueError("Conflicting NIFTY values were found for the same session.")
     market = market.first()
     vix = _deduplicate(pd.concat(volatility, ignore_index=True), ["date"], "India VIX")
