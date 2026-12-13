@@ -186,8 +186,8 @@ def render_forecast(market, evaluation, signal_source, horizon):
     st.markdown(f"**Trend: {trend_label}.** {trend_explanation}")
     st.markdown(f"**Momentum: {momentum_label}.** {momentum_explanation}")
     st.markdown(
-        f"**Recent trading range:** during the last 20 sessions, the recorded high was ₹{recent_high:,.2f} "
-        f"and the low was ₹{recent_low:,.2f}. These are recent extremes, not guaranteed support or resistance levels."
+        f"**Recent trading range:** during the last 20 sessions, the recorded high was {recent_high:,.2f} pts "
+        f"and the low was {recent_low:,.2f} pts. These are recent extremes, not guaranteed support or resistance levels."
     )
 
     # Model direction classifier: distinguish probability from a guaranteed call.
@@ -419,21 +419,21 @@ def headline_context(title, summary):
     """Conservative rule-based explainer; it does not infer a buy/sell signal."""
     text = (title + " " + summary).casefold()
     rules = [
-        (("rbi", "repo rate", "interest rate", "inflation", "monetary policy", "central bank"),
+        (("rbi", "repo rate", "interest rate", "inflation", "monetary policy", "central bank", "रेपो दर", "ब्याज दर", "मुद्रास्फीति", "मौद्रिक नीति"),
          "Policy and rates: changes in rates or inflation can affect borrowing costs, bond yields and sector valuations. Check the actual policy decision and its effective date."),
-        (("earnings", "results", "profit", "revenue", "quarter", "guidance"),
+        (("earnings", "results", "profit", "revenue", "quarter", "guidance", "नतीजे", "मुनाफा", "कमाई", "तिमाही", "आय"),
          "Company results: compare revenue, profit margins and management guidance with the previous period and market expectations. A headline alone does not show whether results beat expectations."),
-        (("fii", "fpi", "dii", "foreign investors", "fund flows"),
+        (("fii", "fpi", "dii", "foreign investors", "fund flows", "विदेशी निवेशक", "निवेश प्रवाह"),
          "Investor flows: institutional buying or selling can influence short-term demand and liquidity. Flow data by itself does not establish a durable trend."),
-        (("ipo", "listing", "public issue", "subscription"),
+        (("ipo", "listing", "public issue", "subscription", "आईपीओ", "लिस्टिंग", "सब्सक्रिप्शन"),
          "IPO activity: distinguish subscription demand, issue pricing and post-listing performance. Strong subscription does not guarantee listing gains."),
-        (("crude", "oil price", "commodity", "gold", "metal"),
+        (("crude", "oil price", "commodity", "gold", "metal", "कच्चा तेल", "सोना", "धातु"),
          "Commodities: price moves can help producers and hurt users of the same input. Check which sectors have direct cost or revenue exposure."),
-        (("vix", "volatility", "options", "derivative", "futures"),
+        (("vix", "volatility", "options", "derivative", "futures", "अस्थिरता", "वायदा", "विकल्प"),
          "Market risk: volatility measures the expected or realized size of price swings, not their direction. Check expiry, liquidity and the underlying index before interpreting derivatives data."),
-        (("tariff", "trade", "geopolit", "global market", "wall street", "fed"),
+        (("tariff", "trade", "geopolit", "global market", "wall street", "fed", "टैरिफ", "व्यापार", "वैश्विक बाजार"),
          "Global factors: overseas markets, trade policy and currency moves can affect risk appetite and Indian companies differently. Identify the specific transmission channel before drawing a conclusion."),
-        (("merger", "acquisition", "buyback", "dividend", "split", "bonus"),
+        (("merger", "acquisition", "buyback", "dividend", "split", "bonus", "विलय", "अधिग्रहण", "बायबैक", "लाभांश"),
          "Corporate action: verify the exchange filing, record date, terms and funding. The headline may omit conditions that determine the actual shareholder impact."),
     ]
     for terms, explanation in rules:
@@ -537,8 +537,8 @@ def render_options(spot, forecast_inputs):
         }), x="Underlying at expiry (index points)", y="Option payoff less premium (₹)")
         with st.expander("Risk-neutral martingale check"):
             st.latex(r"\mathbb{E}_{\mathbb{Q}}[e^{-(r-q)T} S_T] = S_0")
-            st.write(f"Discounted total-return estimate ₹{martingale[0]:,.2f} · spot ₹{spot:,.2f}")
-            st.write(f"95% interval ₹{martingale[2]:,.2f} to ₹{martingale[3]:,.2f}")
+            st.write(f"Discounted total-return estimate {martingale[0]:,.2f} index points · spot {spot:,.2f} points")
+            st.write(f"95% interval {martingale[2]:,.2f} to {martingale[3]:,.2f} index points")
             st.caption("Simulation uses antithetic pairs. Standard errors use the independent pair means.")
 
 
