@@ -13,11 +13,6 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Deploy from GitHub
-
-**GitHub Pages.** Put this project at the root of a GitHub repository on the main branch. In the repository settings, choose **Pages → Build and deployment → GitHub Actions**. The included workflow publishes the browser build. It uses the same Streamlit code through Stlite and downloads the Python runtime on first load. The app processes uploads in the browser.
-
-**Render.** Import the GitHub repository into Render as a Blueprint. The included `render.yaml` selects the free plan, binds Streamlit to Render's port and exposes `/_stcore/health`. Render may spin down the service during idle periods. The first visit after inactivity can take longer to load.
 
 ## Data inputs
 
