@@ -590,7 +590,12 @@ def render_backtest(market, predictions):
     st.line_chart(growth, y_label="Hypothetical capital (₹)", x_label="Trading date", height=380)
     st.caption("All strategies start at ₹100. The plotted values show the result of repeated open-to-close positions after the assumed transaction costs.")
 
-    st.markdown("### 2. Compare the results")
+    st.markdown("### 2. How large were the falls from previous peaks?")
+    drawdown = equity.div(equity.cummax().clip(lower=1)) - 1
+    st.line_chart(drawdown * 100, y_label="Fall from previous peak (%)", x_label="Trading date", height=280)
+    st.caption("A drawdown shows how far the strategy fell from its previous highest capital value. Smaller negative drawdowns indicate shallower historical losses from a peak.")
+
+    st.markdown("### 3. Compare the results")
     st.caption(
         "Net return = total gain or loss after modeled costs. Maximum drawdown = largest fall from a previous peak. "
         "Sharpe ratio is a rough return-per-unit-of-volatility measure; it is not a guaranteed reward score."
@@ -605,7 +610,7 @@ def render_backtest(market, predictions):
         "Active sessions": "{:.0f}",
     }), width="stretch")
 
-    st.markdown("### 3. What are the four approaches?")
+    st.markdown("### 4. What are the four approaches?")
     st.markdown("""
     - **Always long:** takes a full-size NIFTY position every session. This is the simple intraday benchmark.
     - **20/50 trend filter:** takes a position only when the previous close is above both its 20-session and 50-session moving averages.
@@ -622,6 +627,22 @@ def render_backtest(market, predictions):
         "The highest-return strategy is not automatically the best choice: compare its drawdown, volatility "
         "and exposure as well. Results are historical simulations, not live trading results."
     )
+
+    with st.expander("Inspect recent simulated sessions and position sizes"):
+        readable_daily = daily.rename(columns={
+            "Next-session intraday return (%)": "Next session Open-to-Close move (%)",
+            "Always long exposure": "Always long position (× capital)",
+            "Trend filter exposure": "Trend-filter position (× capital)",
+            "Volatility-targeted exposure": "Volatility-sized position (× capital)",
+            "Trend + volatility exposure": "Combined position (× capital)",
+        })
+        st.dataframe(readable_daily.tail(15).style.format({
+            "Next session Open-to-Close move (%)": "{:+.2f}%",
+            "Always long position (× capital)": "{:.2f}×",
+            "Trend-filter position (× capital)": "{:.2f}×",
+            "Volatility-sized position (× capital)": "{:.2f}×",
+            "Combined position (× capital)": "{:.2f}×",
+        }), width="stretch")
 
     with st.expander("What this backtest includes — and leaves out"):
         st.markdown("""
