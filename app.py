@@ -87,6 +87,21 @@ def render_forecast(market, evaluation, signal_source, horizon):
     predictions, latest = evaluation.predictions, evaluation.latest
     st.subheader(f"{horizon}-session outlook")
     st.caption(f"As of {latest.name:%d %b %Y}, 15:30 IST · {signal_source}")
+    if horizon == 5:
+        annualized = float(np.sqrt(latest[FUSED]))
+        expected_move = annualized * np.sqrt(5 / 252)
+        spot = float(market["close"].iloc[-1])
+        st.info(
+            f"**Beginner guide:** this forecasts how much NIFTY may fluctuate over the next five trading sessions. "
+            f"It does not predict whether the index will rise or fall, and it is not a price target. "
+            f"At the latest close of ₹{spot:,.2f}, the forecast corresponds to a rough one-standard-deviation "
+            f"move scale of {expected_move:.2%} (about ₹{spot * expected_move:,.0f}) over five sessions. "
+            f"This is a risk yardstick, not a guaranteed range. Your uploaded market CSV drives the model only "
+            f"when it contains at least {MIN_FORECAST_SESSIONS} valid sessions; otherwise the app uses clearly "
+            f"labelled synthetic demo data."
+        )
+    else:
+        st.caption("Volatility estimates the size of possible price swings; it does not tell you the direction of the next move.")
     spot_metric, fused_metric, price_metric, direction_metric = st.columns(4)
     spot_metric.metric("Last close", f"₹{market['close'].iloc[-1]:,.2f}")
     fused_metric.metric("Fused annualized volatility", f"{np.sqrt(latest[FUSED]):.1%}")
