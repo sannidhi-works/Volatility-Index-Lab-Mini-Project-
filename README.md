@@ -39,12 +39,11 @@ The index importer also accepts mixed NSE ZIPs. It skips unrelated CSVs and appl
 
 Market CSV requires `date,close` and supports `open,volume,vix`. Supply 180 to 4,000 rows for a single instrument, one per actual session, with dates in `YYYY-MM-DD` format. Use consistently adjusted opens and closes for single-stock studies. Use same-day volume and India VIX only when the values would have been available at forecast time. Preserve the exchange calendar and earnings or corporate-action timing in the upstream dataset. The app uses the usual 15:30 IST session cutoff, so annotate or exclude atypical sessions upstream.
 
-News CSV requires `published_at,headline` and supports `available_at,sentiment_available_at,sentiment`. Supply up to 30,000 rows already linked to the instrument, and include an explicit timezone offset on each timestamp. Use the earliest time your feed actually made a story available. Where a score arrives later than the story, give the score's availability as well. The app assigns the complete row to the first close strictly after the latest applicable timestamp and deduplicates identical normalized text within a session. Use story-level deduplication across sources and days in dataset preparation.
+### Live market headlines
 
-```csv
-published_at,available_at,headline,sentiment
-2024-01-02T14:05:00+05:30,2024-01-02T14:05:37+05:30,Results ke baad large caps mein tezi,0.74
-```
+The hosted dashboard no longer asks users to upload a separate News.csv. A scheduled GitHub Actions job collects short, attributed RSS headline/excerpt records from Business Standard Hindi, Moneycontrol Hindi, Zee Business and CNBC Market Insider. The Market News tab displays the publisher, language, publication time, source link and a beginner-oriented verification note. Translation links open Google Translate for Hindi, Kannada, Tamil and Telugu. The scheduled feed refresh runs on weekdays; individual publishers may delay, change or temporarily disable feeds.
+
+Live RSS headlines are displayed as a separate news brief and are **not** silently joined to historical market rows or used as historical model features. A valid text-model backtest still requires a licensed, point-in-time historical headline archive with publication/availability timestamps and story-level deduplication. This separation avoids pretending that today's headlines provide historical coverage for a multi-year forecast evaluation.
 
 Possible inputs include a licensed NSE or vendor session history, Yahoo Finance for exploratory market history, and a point-in-time licensed Indian headline archive. Financial PhraseBank and FiQA can seed sentiment training after checking their terms and harmonizing labels. Collect Indian English, Hindi and Hinglish stories with timestamp provenance and group paraphrases under one story ID before assigning data splits. A comparable benchmark needs coverage from before the first held-out interval.
 
