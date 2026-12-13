@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="NIFTY forecasting, option pricing, and official NSE end-of-day report analysis.">
+  <title>NIFTY Volatility Lab</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.css">
+  <style>
+    body { margin: 0; background: #fafcfb; color: #172f29; font: 16px system-ui, sans-serif; }
+    #app { width: 100%; min-height: 100vh; }
+    #loading { margin: 15vh auto 0; width: min(33rem, 85vw); line-height: 1.55; }
+    #loading h1 { line-height: 1.18; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <main id="loading" aria-live="polite">
+      <h1>NIFTY Volatility Lab</h1>
+      <p id="status">Starting the Python dashboard in your browser.</p>
+      <a href="./market-volatility.zip">Download GitHub-ready source</a>
+    </main>
+  </div>
+  <script type="module">
+    const status = document.getElementById("status");
+    try {
+      const [runtime, response] = await Promise.all([
+        import("https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js"),
+        fetch("./app-files.json"),
+      ]);
+      if (!response.ok) throw new Error("App files unavailable");
+      const files = await response.json();
+      runtime.mount({
+        entrypoint: "app.py",
+        requirements: ["numpy", "pandas", "scipy", "scikit-learn", "threadpoolctl", "tzdata"],
+        files,
+        streamlitConfig: {
+          "client.toolbarMode": "viewer",
+          "server.maxUploadSize": 32,
+          "server.maxMessageSize": 64,
+          "theme.base": "light",
+          "theme.primaryColor": "#166657",
+          "theme.backgroundColor": "#FAFCFB",
+          "theme.secondaryBackgroundColor": "#EBF3EF",
+          "theme.textColor": "#172F29",
+        },
+      }, document.getElementById("app"));
+    } catch (error) {
+      status.textContent = "The browser could not load the dashboard runtime. Refresh to try again.";
+      console.error(error);
+    }
+  </script>
+</body>
+</html>

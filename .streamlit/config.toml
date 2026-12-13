@@ -1,0 +1,14 @@
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true
+maxUploadSize = 32
+maxMessageSize = 64
+
+[theme]
+base = "light"
+primaryColor = "#166657"
+backgroundColor = "#FAFCFB"
+secondaryBackgroundColor = "#EBF3EF"
+textColor = "#172F29"

@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: nifty-volatility-lab
+    runtime: python
+    plan: free
+    buildCommand: python -m pip install --no-cache-dir -r requirements.txt
+    startCommand: streamlit run app.py --server.address 0.0.0.0 --server.port "$PORT"
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"
