@@ -1,6 +1,8 @@
 from io import BytesIO
 from pathlib import Path
+import json
 import sys
+from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
@@ -14,7 +16,7 @@ from marketlab.nse import (MAX_REPORT_BATCH_BYTES, MAX_REPORT_BATCH_MB, MAX_REPO
 from marketlab.nse_view import render_nse_reports
 from marketlab.options import black_scholes, implied_volatility, monte_carlo
 
-st.set_page_config(page_title="NIFTY Volatility Lab", layout="wide")
+st.set_page_config(page_title="NIFTY Volatility Terminal", layout="wide")
 
 
 @st.cache_data(max_entries=3, show_spinner="Preparing sessions and fitting forecasts…")
