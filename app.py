@@ -283,8 +283,7 @@ with st.sidebar:
         market_upload = st.file_uploader("Market CSV", type="csv", max_upload_size=8)
         st.caption("Market needs date and close.")
     if data_mode != "Synthetic demo":
-        news_upload = st.file_uploader("News CSV (optional)", type="csv", max_upload_size=8)
-        st.caption("News needs published_at with a timezone and headline.")
+        st.caption("Market history comes from your CSV or official NSE report upload. Live headlines are shown separately in Market News — no News.csv upload is required.")
     horizon = st.select_slider("Forecast horizon (sessions)", [1, 5], value=1)
     refit = st.select_slider("Refit every (sessions)", [20, 35, 60], value=35)
     st.divider()
@@ -294,10 +293,11 @@ with st.sidebar:
         st.download_button("Download GitHub-ready source", source_archive(), "market-volatility.zip",
                            mime="application/zip")
 
-st.title("NIFTY Volatility Lab")
-st.write("Forecast volatility from market history and multilingual headlines, then explore option pricing and position sizing.")
+st.markdown('<div class="terminal-kicker">INDIA MARKETS · VOLATILITY · RISK ANALYTICS</div>', unsafe_allow_html=True)
+st.title("NIFTY VOLATILITY TERMINAL")
+st.write("A research dashboard for volatility forecasting, market headlines, European option analytics and exposure backtesting.")
 
-tabs = st.tabs(["Forecast", "Headline", "Options", "Risk backtest", "NSE Reports"], key="sections", on_change="rerun")
+tabs = st.tabs(["Forecast", "Headline", "Options", "Risk backtest", "NSE Reports", "Market News"], key="sections", on_change="rerun")
 active = next(tab for tab in tabs if tab.open)
 with active:
     if active is tabs[1]:
@@ -305,6 +305,9 @@ with active:
         st.stop()
     if active is tabs[4]:
         render_nse_reports()
+        st.stop()
+    if active is tabs[5]:
+        render_news()
         st.stop()
 
     prices = None
