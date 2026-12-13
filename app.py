@@ -36,6 +36,8 @@ hr { border-color: #263746; }
 h1, h2, h3 { letter-spacing: .01em; }
 .terminal-kicker { color: #ffb84d; font: 600 11px ui-monospace, monospace; letter-spacing: .14em; text-transform: uppercase; }
 .news-meta { color: #8fa6b8; font: 11px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; }
+.stApp [data-testid="stElementContainer"]:has([data-testid="stVegaLiteChart"]) { overflow-x: auto; max-width: 100%; }
+.stApp [data-testid="stVegaLiteChart"] { min-width: max-content; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -51,7 +53,8 @@ def compute(prices, news_bytes, horizon, refit_interval):
         signal_source = "Uploaded sentiment scores with lexicon fallback"
     else:
         signal_source = "English, Hindi and Hinglish keyword baseline"
-    return market, evaluate(market, columns, horizon, refit_interval), signal_source
+    # Evaluate every eligible walk-forward origin, not just the final 30% of history.
+    return market, evaluate(market, columns, horizon, refit_interval, holdout_fraction=1.0), signal_source
 
 
 def source_archive():
@@ -107,16 +110,47 @@ def render_forecast(market, evaluation, signal_source, horizon):
     fused_metric.metric("Fused annualized volatility", f"{np.sqrt(latest[FUSED]):.1%}")
     price_metric.metric("Price-only annualized volatility", f"{np.sqrt(latest[PRICE]):.1%}")
     direction_metric.metric("Fused probability of an up move", f"{latest[f'{FUSED} up']:.1%}")
-    st.markdown("#### Realized and forecast volatility")
-    st.caption("Each point is plotted at forecast time. Realized volatility uses the subsequent close-to-close returns.")
-    chart = np.sqrt(predictions[["Actual variance", HAR, GARCH, PRICE, TEXT, FUSED]]) * 100
-    st.line_chart(chart.rename(columns={"Actual variance": "Realized"}), y_label="Annualized volatility (%)")
-    st.caption(f"{len(predictions)} walk-forward forecast origins, {predictions.index[0]:%d %b %Y} to {predictions.index[-1]:%d %b %Y}")
+    st.markdown("#### Full-history realized volatility and walk-forward forecasts")
+    st.caption("The realized-volatility line begins at the first usable return in your CSV. Model forecasts begin after the initial training warm-up. Scroll horizontally along the date axis to inspect the full history.")
+    target_variance = market["return_1"].pow(2).rolling(horizon).mean().shift(-horizon) * 252
+    chart = pd.DataFrame(index=market.index)
+    chart["Realized volatility · observed"] = np.sqrt(target_variance.clip(lower=0)) * 100
+    for model, label in [
+        (HAR, "HAR-RV · rolling realized-volatility model"),
+        (GARCH, "GARCH(1,1) · volatility-clustering model"),
+        (PRICE, "Price-only ML · market-history features"),
+        (TEXT, "Text-only ML · headline-signal features"),
+        (FUSED, "Fused ML · market + headline features"),
+    ]:
+        chart[label] = np.sqrt(predictions[model].reindex(chart.index).clip(lower=0)) * 100
+    chart_width = max(1500, min(2600, len(chart) * 7))
+    st.line_chart(chart, y_label="Annualized volatility (%)", x_label="NIFTY trading date",
+                  width=chart_width, height=480)
+    st.caption(
+        f"Full uploaded history: {market.index[0]:%d %b %Y} to {market.index[-1]:%d %b %Y} · "
+        f"{len(market):,} sessions · {len(predictions):,} evaluated forecast origins · "
+        f"first model forecast: {predictions.index[0]:%d %b %Y}"
+    )
+    with st.expander("What do the lines and model names mean?", expanded=True):
+        st.markdown("""
+        - **Realized volatility:** calculated from the actual subsequent NIFTY close-to-close returns. This is the observed outcome used to score forecasts.
+        - **HAR-RV:** a statistical model combining recent daily, weekly and monthly realized-volatility patterns.
+        - **GARCH(1,1):** a model of volatility clustering; large market moves tend to be followed by periods of elevated volatility.
+        - **Price-only ML:** machine learning using price/market-history features, without headline features.
+        - **Text-only ML:** machine learning using headline counts, sentiment and event cues, without price-history features.
+        - **Fused ML (Price + text):** combines market-history and headline features to test whether news adds predictive value.
+        
+        Forecast lines are estimates made at the forecast date; the realized line is the later observed outcome. A closer forecast line is not automatically proof of a better model across the whole period — use the error scores below.
+        """)
     metrics_col, direction_col = st.columns(2)
-    metrics_col.markdown("#### Volatility scores")
-    metrics_col.dataframe(evaluation.metrics.round(4), width="stretch")
-    direction_col.markdown("#### Direction scores")
+    metrics_col.markdown("#### Volatility forecast accuracy")
+    metrics_col.caption("Lower RMSE, MAE and QLIKE are better. QLIKE scores variance forecasts; RMSE and MAE are in annualized volatility percentage points.")
+    metrics_col.dataframe(evaluation.metrics.sort_values("QLIKE").round(4), width="stretch")
+    direction_col.markdown("#### Up/down probability accuracy")
+    direction_col.caption("Accuracy measures correct up/down classifications; lower Brier score means better-calibrated probabilities.")
     direction_col.dataframe(evaluation.direction.round(4), width="stretch")
+    best = evaluation.metrics["QLIKE"].idxmin()
+    st.success(f"Best volatility model by QLIKE over this evaluation window: **{best}**. This is a historical comparison, not a guarantee of future performance.")
     with st.expander("Fused vs price-only significance"):
         test = dm_test(predictions["Actual variance"], predictions[PRICE], predictions[FUSED], horizon, refit)
         st.caption("Two-sided Diebold–Mariano test with HAC standard errors on paired QLIKE losses. A positive mean loss advantage favors the fused model.")
@@ -314,7 +348,9 @@ with st.sidebar:
     if data_mode != "Synthetic demo":
         st.caption("Market history comes from your CSV or official NSE report upload. Live headlines are shown separately in Market News — no News.csv upload is required.")
     horizon = st.select_slider("Forecast horizon (sessions)", [1, 5], value=1)
+    st.caption("1 = estimate volatility over the next trading session. 5 = estimate average daily variance across the next five trading sessions. This changes the forecast target and the score calculation.")
     refit = st.select_slider("Refit every (sessions)", [20, 35, 60], value=35)
+    st.caption("How often the statistical and ML models are retrained as new sessions become available. 20 = adapt faster but refit more often; 60 = refit less often and use older fitted parameters for longer. Forecasts are still produced at each eligible session.")
     st.divider()
     if sys.platform == "emscripten":
         st.markdown("[Download GitHub-ready source](./market-volatility.zip)")
