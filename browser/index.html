@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="NIFTY forecasting, option pricing, and official NSE end-of-day report analysis.">
-  <title>NIFTY Volatility Lab</title>
+  <meta name="description" content="NIFTY volatility forecasting, market headlines, option pricing and risk analytics.">
+  <title>NIFTY Volatility Terminal</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.css">
   <style>
-    body { margin: 0; background: #fafcfb; color: #172f29; font: 16px system-ui, sans-serif; }
+    body { margin: 0; background: #080d13; color: #d8e1e8; font: 15px system-ui, sans-serif; }
     #app { width: 100%; min-height: 100vh; }
-    #loading { margin: 15vh auto 0; width: min(33rem, 85vw); line-height: 1.55; }
-    #loading h1 { line-height: 1.18; }
+    #loading { margin: 15vh auto 0; width: min(38rem, 88vw); line-height: 1.6; padding: 24px; border: 1px solid #263746; background: #101923; }
+    #loading h1 { line-height: 1.18; color: #ffb84d; letter-spacing: .04em; }
+    #loading a { color: #ffb84d; }
   </style>
 </head>
 <body>
@@ -38,11 +39,11 @@
           "client.toolbarMode": "viewer",
           "server.maxUploadSize": 32,
           "server.maxMessageSize": 64,
-          "theme.base": "light",
-          "theme.primaryColor": "#166657",
-          "theme.backgroundColor": "#FAFCFB",
-          "theme.secondaryBackgroundColor": "#EBF3EF",
-          "theme.textColor": "#172F29",
+          "theme.base": "dark",
+          "theme.primaryColor": "#FFB84D",
+          "theme.backgroundColor": "#080D13",
+          "theme.secondaryBackgroundColor": "#101923",
+          "theme.textColor": "#D8E1E8",
         },
       }, document.getElementById("app"));
     } catch (error) {
