@@ -15,8 +15,11 @@ def main():
     names = [
         "app.py", "README.md", "render.yaml", "requirements.txt", "requirements-nlp.txt",
         ".gitignore", ".python-version", ".streamlit/config.toml", ".github/workflows/pages.yml",
-        "browser/index.html",
+        "browser/index.html", "news.json",
     ]
+    news_path = root / "news.json"
+    if not news_path.exists():
+        news_path.write_text(json.dumps({"updated_at": "No scheduled feed refresh yet", "items": [], "feed_errors": []}), encoding="utf-8")
     paths = [root / name for name in names]
     paths.extend(sorted((root / "marketlab").glob("*.py")))
     paths.extend(sorted((root / "scripts").glob("*.py")))
