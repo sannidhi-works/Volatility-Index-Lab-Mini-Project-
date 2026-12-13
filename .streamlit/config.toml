@@ -7,8 +7,8 @@ maxUploadSize = 32
 maxMessageSize = 64
 
 [theme]
-base = "light"
-primaryColor = "#166657"
-backgroundColor = "#FAFCFB"
-secondaryBackgroundColor = "#EBF3EF"
-textColor = "#172F29"
+base = "dark"
+primaryColor = "#FFB84D"
+backgroundColor = "#080D13"
+secondaryBackgroundColor = "#101923"
+textColor = "#D8E1E8"
