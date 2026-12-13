@@ -36,8 +36,8 @@ hr { border-color: #263746; }
 h1, h2, h3 { letter-spacing: .01em; }
 .terminal-kicker { color: #ffb84d; font: 600 11px ui-monospace, monospace; letter-spacing: .14em; text-transform: uppercase; }
 .news-meta { color: #8fa6b8; font: 11px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; }
-.stApp [data-testid="stElementContainer"]:has([data-testid="stVegaLiteChart"]) { overflow-x: auto; max-width: 100%; }
-.stApp [data-testid="stVegaLiteChart"] { min-width: max-content; }
+.st-key-price_scroll, .st-key-rsi_scroll, .st-key-volatility_scroll { width: 100%; max-width: 100%; overflow-x: auto !important; overflow-y: hidden; border: 1px solid #263746; padding: 6px; background: #0b121a; }
+.st-key-price_scroll [data-testid="stVegaLiteChart"], .st-key-rsi_scroll [data-testid="stVegaLiteChart"], .st-key-volatility_scroll [data-testid="stVegaLiteChart"] { min-width: 1500px !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -49,10 +49,12 @@ def compute(prices, news_bytes, horizon, refit_interval):
     else:
         news = pd.read_csv(BytesIO(news_bytes), nrows=30001) if news_bytes else None
     market, columns = prepare(prices, news)
-    if news is not None and "sentiment" in news and news["sentiment"].notna().any():
-        signal_source = "Uploaded sentiment scores with lexicon fallback"
+    if news is None or news.empty:
+        signal_source = "No historical headline archive — market-data-only mode"
+    elif "sentiment" in news and news["sentiment"].notna().any():
+        signal_source = "Historical headlines with sentiment scores and lexicon fallback"
     else:
-        signal_source = "English, Hindi and Hinglish keyword baseline"
+        signal_source = "Historical English, Hindi and Hinglish headline keyword baseline"
     # Evaluate every eligible walk-forward origin, not just the final 30% of history.
     return market, evaluate(market, columns, horizon, refit_interval, holdout_fraction=1.0), signal_source
 
@@ -88,119 +90,217 @@ def load_index_reports(reports):
 
 def render_forecast(market, evaluation, signal_source, horizon):
     predictions, latest = evaluation.predictions, evaluation.latest
-    st.subheader(f"{horizon}-session outlook")
-    st.caption(f"As of {latest.name:%d %b %Y}, 15:30 IST · {signal_source}")
-    if horizon == 5:
-        annualized = float(np.sqrt(latest[FUSED]))
-        expected_move = annualized * np.sqrt(5 / 252)
-        spot = float(market["close"].iloc[-1])
+    last_date = market.index[-1]
+    close = market["close"].astype(float)
+    spot = float(close.iloc[-1])
+    has_historical_news = not signal_source.startswith("No historical headline")
+    forecast_model = FUSED if has_historical_news else PRICE
+    forecast_label = "Combined market + headline model" if has_historical_news else "Market-data model"
+    annualized_vol = float(np.sqrt(latest[forecast_model]))
+    probability_up = float(latest[f"{forecast_model} up"])
+    expected_move_pct = annualized_vol * np.sqrt(horizon / 252)
+    expected_move_points = spot * expected_move_pct
+
+    st.subheader(f"{horizon}-session market outlook")
+    st.caption(
+        f"Based on data through {last_date:%d %b %Y} · {len(market):,} imported NSE sessions · "
+        f"{forecast_label}. This is the last date in your uploaded file, not necessarily today's live market price."
+    )
+    if not has_historical_news:
         st.info(
-            f"**Beginner guide:** this forecasts how much NIFTY may fluctuate over the next five trading sessions. "
-            f"It does not predict whether the index will rise or fall, and it is not a price target. "
-            f"At the latest close of ₹{spot:,.2f}, the forecast corresponds to a rough one-standard-deviation "
-            f"move scale of {expected_move:.2%} (about ₹{spot * expected_move:,.0f}) over five sessions. "
-            f"This is a risk yardstick, not a guaranteed range. Your uploaded market CSV drives the model only "
-            f"when it contains at least {MIN_FORECAST_SESSIONS} valid sessions; otherwise the app uses clearly "
-            f"labelled synthetic demo data."
+            "This run uses NIFTY price history only. Live headlines in the Market News tab are not backfilled "
+            "into historical dates, so the dashboard does not claim that news influenced this forecast."
         )
+
+    # Simple price-action indicators for a beginner-friendly market read.
+    sma20 = close.rolling(20).mean()
+    sma50 = close.rolling(50).mean()
+    change = close.diff()
+    avg_gain = change.clip(lower=0).rolling(14).mean()
+    avg_loss = (-change.clip(upper=0)).rolling(14).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    rsi14 = 100 - (100 / (1 + rs))
+    rsi14 = rsi14.where(avg_loss.ne(0), 100.0)
+    rsi14 = rsi14.where(~(avg_gain.eq(0) & avg_loss.eq(0)), 50.0)
+    rsi_now = float(rsi14.iloc[-1])
+    sma20_now = float(sma20.iloc[-1])
+    sma50_now = float(sma50.iloc[-1])
+    one_day_pct = float(close.pct_change().iloc[-1] * 100)
+    five_day_pct = float(close.pct_change(5).iloc[-1] * 100)
+    twenty_day_pct = float(close.pct_change(20).iloc[-1] * 100)
+
+    if spot > sma20_now and sma20_now > sma50_now:
+        trend_label = "Positive trend"
+        trend_explanation = "NIFTY is above both its 20-session and 50-session averages. That suggests the recent and medium-term trend is positive, although short-term falls can still happen."
+    elif spot < sma20_now and sma20_now < sma50_now:
+        trend_label = "Weak trend"
+        trend_explanation = "NIFTY is below both its 20-session and 50-session averages. That suggests the recent and medium-term trend is weak, although rebounds can still happen."
     else:
-        st.caption("Volatility estimates the size of possible price swings; it does not tell you the direction of the next move.")
-    spot_metric, fused_metric, price_metric, direction_metric = st.columns(4)
-    spot_metric.metric("Last close", f"₹{market['close'].iloc[-1]:,.2f}")
-    fused_metric.metric("Fused annualized volatility", f"{np.sqrt(latest[FUSED]):.1%}")
-    price_metric.metric("Price-only annualized volatility", f"{np.sqrt(latest[PRICE]):.1%}")
-    direction_metric.metric("Fused probability of an up move", f"{latest[f'{FUSED} up']:.1%}")
-    st.markdown("#### 1. Historical volatility — complete uploaded date range")
-    st.caption("This chart includes the full market history from your first uploaded session. Model estimates begin later because each model needs earlier sessions to learn its patterns.")
-    target_variance = market["return_1"].pow(2).rolling(horizon).mean().shift(-horizon) * 252
-    chart = pd.DataFrame(index=market.index)
-    chart["Observed volatility (later outcome)"] = np.sqrt(target_variance.clip(lower=0)) * 100
-    friendly = [
-        (HAR, "Recent-pattern model (HAR-RV)"),
-        (GARCH, "Volatility-clustering model (GARCH)"),
-        (PRICE, "Market-data machine learning"),
-        (TEXT, "Headline-signal machine learning"),
-        (FUSED, "Combined market + headline model"),
-    ]
-    for model, label in friendly:
-        chart[label] = np.sqrt(predictions[model].reindex(chart.index).clip(lower=0)) * 100
-    chart_width = max(1500, min(3200, len(chart) * 9))
-    with st.container(key="history_scroll"):
-        st.line_chart(chart, y_label="Annualized volatility (%)", x_label="NIFTY trading date",
-                      width=chart_width, height=440)
-    first_valid = market.index[market["return_1"].notna()][0]
-    st.caption(
-        f"Imported data: {market.index[0]:%d %b %Y} → {market.index[-1]:%d %b %Y} · "
-        f"{len(market):,} sessions · observed series starts {first_valid:%d %b %Y} · "
-        f"first model estimate {predictions.index[0]:%d %b %Y}."
+        trend_label = "Mixed trend"
+        trend_explanation = "The price and moving averages do not all point in the same direction. Treat the trend as mixed rather than forcing a bullish or bearish conclusion."
+
+    if rsi_now >= 70:
+        momentum_label = "Strong / potentially stretched"
+        momentum_explanation = "RSI is above 70. The market has had strong recent upward momentum and may be stretched; this is not, by itself, a sell signal."
+    elif rsi_now <= 30:
+        momentum_label = "Weak / potentially stretched"
+        momentum_explanation = "RSI is below 30. The market has had strong recent downward momentum and may be stretched; this is not, by itself, a buy signal."
+    else:
+        momentum_label = "Neutral momentum"
+        momentum_explanation = "RSI is between 30 and 70, so it is not at either commonly watched extreme."
+
+    st.markdown("### NIFTY at a glance")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Latest close", f"₹{spot:,.2f}", help=f"Last close available in the uploaded file: {last_date:%d %b %Y}.")
+    c2.metric("Previous session", f"{one_day_pct:+.2f}%", help="Percentage change from the previous trading session.")
+    c3.metric("Last 5 sessions", f"{five_day_pct:+.2f}%", help="Percentage change over approximately one trading week.")
+    c4.metric("Last 20 sessions", f"{twenty_day_pct:+.2f}%", help="Percentage change over approximately one trading month.")
+    c5.metric("RSI (14)", f"{rsi_now:.1f}", help="Momentum indicator from 0 to 100. Common reference levels are 30 and 70; it is not a standalone trading signal.")
+
+    st.markdown("### Price chart — actual NIFTY history")
+    st.caption("Blue line = NIFTY close. The moving averages smooth out daily noise: 20 sessions is about one month; 50 sessions is about one quarter.")
+    price_chart = pd.DataFrame({
+        "NIFTY closing level": close,
+        "20-session average": sma20,
+        "50-session average": sma50,
+    }, index=market.index)
+    with st.container(key="price_scroll"):
+        st.line_chart(price_chart, y_label="NIFTY index level", x_label="Trading date",
+                      width=max(1500, min(3200, len(price_chart) * 9)), height=390)
+    st.caption(f"Price history: {market.index[0]:%d %b %Y} → {last_date:%d %b %Y}. Use the horizontal scrollbar below the graph to move across the full period.")
+
+    # RSI time series.
+    st.markdown("### Momentum chart — RSI")
+    rsi_chart = pd.DataFrame({"RSI (14 sessions)": rsi14, "Neutral reference (50)": 50.0,
+                              "Upper reference (70)": 70.0, "Lower reference (30)": 30.0},
+                             index=market.index)
+    with st.container(key="rsi_scroll"):
+        st.line_chart(rsi_chart, y_label="RSI (0–100)", x_label="Trading date",
+                      width=max(1500, min(3200, len(rsi_chart) * 9)), height=250)
+    st.caption("RSI is a momentum gauge, not a prediction. Above 70 is commonly called overbought; below 30 is commonly called oversold. Neither level guarantees a reversal.")
+
+    recent = market.tail(20)
+    recent_high = float(recent["high"].max()) if "high" in recent and recent["high"].notna().any() else float(recent["close"].max())
+    recent_low = float(recent["low"].min()) if "low" in recent and recent["low"].notna().any() else float(recent["close"].min())
+    st.markdown("### What the indicators are saying")
+    st.markdown(f"**Trend: {trend_label}.** {trend_explanation}")
+    st.markdown(f"**Momentum: {momentum_label}.** {momentum_explanation}")
+    st.markdown(
+        f"**Recent trading range:** during the last 20 sessions, the recorded high was ₹{recent_high:,.2f} "
+        f"and the low was ₹{recent_low:,.2f}. These are recent extremes, not guaranteed support or resistance levels."
     )
 
-    st.markdown("#### 2. Forward forecast — possible NIFTY movement")
-    forecast_vol = float(np.sqrt(latest[FUSED]))
-    spot_now = float(market["close"].iloc[-1])
-    steps = np.arange(1, 6)
-    daily_sigma = forecast_vol / np.sqrt(252)
-    one_sigma = spot_now * daily_sigma * np.sqrt(steps)
+    # Model direction classifier: distinguish probability from a guaranteed call.
+    if probability_up >= 0.55:
+        direction_read = "Slight upward statistical tilt"
+        direction_detail = "The model assigns a probability above 55% to a higher close over the selected horizon. This is only a modest statistical edge, not a strong signal."
+    elif probability_up <= 0.45:
+        direction_read = "Slight downward statistical tilt"
+        direction_detail = "The model assigns a probability below 45% to a higher close over the selected horizon. This is only a modest statistical edge, not a strong signal."
+    else:
+        direction_read = "No clear directional edge"
+        direction_detail = "The model's up/down probability is close to an even chance. It is more useful here as a volatility estimate than as a directional call."
+
+    st.markdown(f"### {horizon}-session forecast — what could happen next")
+    up_col, vol_col, move_col = st.columns(3)
+    up_col.metric(f"Model chance of a higher close ({horizon} sessions)", f"{probability_up:.1%}")
+    vol_col.metric("Forecast annualized volatility", f"{annualized_vol:.1%}")
+    move_col.metric(f"Approx. 1σ move scale ({horizon} sessions)", f"±{expected_move_pct:.2%} / ±₹{expected_move_points:,.0f}")
+    st.markdown(f"**Directional read: {direction_read}.** {direction_detail}")
+    st.caption("The probability is produced by a historical classifier; it is not a guaranteed chance of profit. The volatility forecast estimates the size of possible moves, not their direction.")
+
+    steps = np.arange(1, horizon + 1)
+    daily_sigma = annualized_vol / np.sqrt(252)
+    one_sigma = spot * daily_sigma * np.sqrt(steps)
     two_sigma = 2 * one_sigma
+    labels = [f"Session +{n}" for n in steps]
     forward = pd.DataFrame({
-        "Reference level (not a price target)": np.repeat(spot_now, horizon),
-        "Upper 68% risk boundary": spot_now + one_sigma,
-        "Lower 68% risk boundary": spot_now - one_sigma,
-        "Upper 95% risk boundary": spot_now + two_sigma,
-        "Lower 95% risk boundary": spot_now - two_sigma,
-    }, index=[f"Session +{n}" for n in steps])
-    with st.container(key="forward_scroll"):
-        st.line_chart(forward, y_label="Illustrative NIFTY level (₹)", x_label="Future trading session",
-                      width=max(1500, horizon * 260), height=390)
-    st.caption(
-        f"Latest close ₹{spot_now:,.2f} · combined-model annualized volatility {forecast_vol:.1%}. "
-        f"Boundaries show approximate ±1σ (about 68%) and ±2σ (about 95%) risk ranges "
-        f"under a zero-drift assumption. They are not guaranteed limits, directional predictions or trading signals."
-    )
-    st.markdown("#### 3. How to read the model comparison")
-    st.caption("A model estimates the likely size of future price swings. Compare its estimate with the volatility that was later observed; lower error scores indicate a closer historical fit.")
-    with st.expander("Model names in plain English — what are GARCH and HAR-RV?", expanded=True):
-        st.markdown("""
-        - **Observed volatility:** how much NIFTY actually moved during the following period. It is the comparison target, not a prediction.
-        - **HAR-RV (recent-pattern model):** looks at recent volatility over one day, one week and about one month. Think of it as checking whether the market has recently been calm or jumpy.
-        - **GARCH (volatility-clustering model):** learns that unusually large price swings often arrive in clusters. A turbulent market can remain turbulent for a while.
-        - **Market-data ML:** a machine-learning model that learns from past NIFTY prices and available market indicators.
-        - **Headline-signal ML:** learns from headline counts and simple sentiment/event signals only.
-        - **Combined market + headline ML:** combines both kinds of information to test whether headlines add value beyond price history.
-
-        The lines in the historical chart show estimates made on earlier dates. The forward forecast graph above is the separate estimate for the coming sessions.
-        """)
-    metrics_col, direction_col = st.columns(2)
-    metrics_col.markdown("#### Volatility forecast accuracy")
-    metrics_col.caption("Lower RMSE, MAE and QLIKE are better. QLIKE scores variance forecasts; RMSE and MAE are in annualized volatility percentage points.")
-    friendly_metrics = evaluation.metrics.rename(index={
-        "HAR-RV": "Recent-pattern model (HAR-RV)",
-        "GARCH(1,1)": "Volatility-clustering model (GARCH)",
-        "Price-only": "Market-data machine learning",
-        "Text-only": "Headline-signal machine learning",
-        "Price + text": "Combined market + headline ML",
+        "Reference close (not a target)": np.repeat(spot, horizon),
+        "Upper approx. 68% range": spot + one_sigma,
+        "Lower approx. 68% range": spot - one_sigma,
+        "Upper approx. 95% range": spot + two_sigma,
+        "Lower approx. 95% range": spot - two_sigma,
+    }, index=labels)
+    st.markdown("#### Forecast risk-range graph")
+    st.caption("The middle line is the latest close. The outer lines show illustrative possible movement bands. This is a risk range, not a predicted path that NIFTY is expected to follow.")
+    st.line_chart(forward, y_label="Illustrative NIFTY level (₹)", x_label="Future trading session",
+                  height=360)
+    range_table = pd.DataFrame({
+        "Trading session": labels,
+        "Lower 68% range": spot - one_sigma,
+        "Upper 68% range": spot + one_sigma,
+        "Lower 95% range": spot - two_sigma,
+        "Upper 95% range": spot + two_sigma,
     })
-    metrics_col.dataframe(friendly_metrics.sort_values("QLIKE").round(4), width="stretch")
-    direction_col.markdown("#### Up/down probability accuracy")
-    direction_col.caption("Accuracy measures correct up/down classifications; lower Brier score means better-calibrated probabilities.")
-    direction_col.dataframe(evaluation.direction.round(4), width="stretch")
-    best = evaluation.metrics["QLIKE"].idxmin()
-    best_name = {
-        "HAR-RV": "Recent-pattern model (HAR-RV)",
-        "GARCH(1,1)": "Volatility-clustering model (GARCH)",
-        "Price-only": "Market-data machine learning",
-        "Text-only": "Headline-signal machine learning",
-        "Price + text": "Combined market + headline ML",
-    }.get(best, best)
-    st.success(f"Best historical volatility model by QLIKE: **{best_name}**. This is a past-performance comparison, not a guarantee.")
-    with st.expander("Fused vs price-only significance"):
-        test = dm_test(predictions["Actual variance"], predictions[PRICE], predictions[FUSED], horizon, refit)
-        st.caption("Two-sided Diebold–Mariano test with HAC standard errors on paired QLIKE losses. A positive mean loss advantage favors the fused model.")
-        if test is None:
-            st.write("The loss differences have insufficient observations or variation for a test.")
-        else:
-            st.dataframe(pd.DataFrame([test]).round(5), hide_index=True, width="stretch")
+    st.dataframe(range_table.style.format({
+        "Lower 68% range": "₹{:,.0f}", "Upper 68% range": "₹{:,.0f}",
+        "Lower 95% range": "₹{:,.0f}", "Upper 95% range": "₹{:,.0f}",
+    }), hide_index=True, width="stretch")
+    st.caption(
+        "The ranges assume volatility stays broadly similar and the expected return is zero. "
+        "Actual market moves can fall outside them; they should not be used as stop-loss or target prices."
+    )
 
+    st.markdown("### Historical forecast quality")
+    st.caption("This section checks how well each method estimated volatility in the past. It is a model test, not the forward forecast.")
+    if has_historical_news:
+        visible_models = [HAR, GARCH, PRICE, TEXT, FUSED]
+        visible_direction = ["Historical up rate", f"{PRICE} up", f"{TEXT} up", f"{FUSED} up"]
+    else:
+        visible_models = [HAR, GARCH, PRICE]
+        visible_direction = ["Historical up rate", f"{PRICE} up"]
+    friendly = {
+        HAR: "Recent-pattern model",
+        GARCH: "Volatility-clustering model",
+        PRICE: "Market-data machine learning",
+        TEXT: "Headline-signal machine learning",
+        FUSED: "Combined market + headline model",
+    }
+    hist_variance = market["return_1"].pow(2).rolling(horizon).mean().shift(-horizon) * 252
+    hist = pd.DataFrame({"Later observed volatility": np.sqrt(hist_variance.clip(lower=0)) * 100},
+                        index=market.index)
+    for model in visible_models:
+        hist[f"Forecast · {friendly[model]}"] = np.sqrt(predictions[model].reindex(hist.index).clip(lower=0)) * 100
+    st.markdown("#### Actual future volatility vs what models estimated")
+    st.caption("The observed line becomes known only later. Forecast lines begin after the initial training warm-up.")
+    with st.container(key="volatility_scroll"):
+        st.line_chart(hist, y_label="Annualized volatility (%)", x_label="Trading date",
+                      width=max(1500, min(3200, len(hist) * 9)), height=360)
+    metrics = evaluation.metrics.loc[visible_models].rename(index=friendly).sort_values("QLIKE")
+    metric_col, direction_col = st.columns(2)
+    metric_col.markdown("#### Volatility forecast errors")
+    metric_col.caption("Lower values are better. RMSE and MAE are average errors in annualized volatility percentage points; QLIKE evaluates variance forecasts.")
+    metric_col.dataframe(metrics.round(4), width="stretch")
+    direction = evaluation.direction.loc[visible_direction].rename(index={
+        "Historical up rate": "Always use historical up frequency",
+        f"{PRICE} up": "Market-data model",
+        f"{TEXT} up": "Headline-signal model",
+        f"{FUSED} up": "Combined model",
+    })
+    direction_col.markdown("#### Historical direction test")
+    direction_col.caption("Accuracy is the share of correct up/down classifications. Lower Brier score is better.")
+    direction_col.dataframe(direction.round(4), width="stretch")
+    best_model = evaluation.metrics.loc[visible_models, "QLIKE"].idxmin()
+    st.success(f"Best historical volatility estimate by QLIKE: **{friendly[best_model]}**. This does not mean it will be best in future sessions.")
+
+    with st.expander("Model names explained without the jargon"):
+        st.markdown("""
+        - **Recent-pattern model (HAR-RV):** checks whether the market has been calm or jumpy over recent days, weeks and months.
+        - **Volatility-clustering model (GARCH):** learns that big price swings often come in clusters; a turbulent market can remain turbulent for a while.
+        - **Market-data machine learning:** looks for patterns in historical NIFTY prices and available market indicators.
+        - **Headline-signal machine learning:** uses historical headline counts and sentiment/event clues. It is shown only when a historical news file was supplied.
+        - **Combined model:** combines market history with historical headline clues. It is not the same thing as displaying today's live news.
+        """)
+
+    if has_historical_news:
+        with st.expander("Are the combined and market-only models meaningfully different?"):
+            test = dm_test(predictions["Actual variance"], predictions[PRICE], predictions[FUSED], horizon, refit)
+            if test is None:
+                st.write("There are not enough usable forecast comparisons for this statistical test.")
+            else:
+                st.dataframe(pd.DataFrame([test]).round(5), hide_index=True, width="stretch")
+    else:
+        st.caption("News-model comparison is hidden because this upload contains market prices but no timestamped historical headlines. That avoids showing a meaningless text-only comparison.")
 
 def render_headline():
     st.subheader("Headline signals")
