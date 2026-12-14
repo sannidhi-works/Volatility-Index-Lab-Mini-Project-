@@ -323,6 +323,7 @@ def render_headline():
         key="headline_source_mode",
     )
     title, summary, source, published, link = "", "", "", "", ""
+    original_language = "en"
     if mode == "Choose a live news headline":
         if not items:
             st.warning("The live news feed has no headlines at the moment. Choose “Paste a headline” to analyse one yourself.")
@@ -340,6 +341,7 @@ def render_headline():
         source = str(item.get("source", "News publisher"))
         published = str(item.get("published_at", "Publication time not supplied"))
         link = str(item.get("link", ""))
+        original_language = "hi" if str(item.get("language", "English")).lower().startswith("hi") else "en"
         st.caption(f"Feed refreshed: {refreshed}")
     else:
         title = st.text_area(
@@ -354,6 +356,8 @@ def render_headline():
             max_chars=1200,
             key="headline_manual_summary",
         ).strip()
+        input_language = st.selectbox("Original text language", ["English", "Hindi"], key="headline_input_language")
+        original_language = "hi" if input_language == "Hindi" else "en"
         source = "User-provided text"
         published = "Not supplied"
 
@@ -362,12 +366,10 @@ def render_headline():
         return
 
     st.divider()
-    st.markdown(f"### {title}")
     st.caption(f"{source} · {published}")
-    if summary:
-        st.write(summary)
     if link.startswith("https://"):
         st.link_button("Open original publisher report", link)
+    render_translation_widget(title, summary, source_language=original_language, key="manual_headline_translation")
 
     combined = f"{title}. {summary}"
     signal = analyze_headline(combined)
@@ -408,8 +410,6 @@ def render_headline():
         "This is an educational headline-reading aid. It uses a small keyword dictionary and fixed event explanations; "
         "it does not understand the full article, measure the actual market reaction, or produce a buy/sell recommendation."
     )
-    original_language = "hi" if any("\u0900" <= char <= "\u097f" for char in combined) else "en"
-    render_translation_widget(title, summary, source_language=original_language, key="manual_headline_translation")
 
 
 def headline_context(title, summary):
@@ -607,7 +607,7 @@ def render_translation_widget(title, summary="", source_language="en", key="tran
 </body>
 </html>'''.replace("__PAYLOAD__", payload)
 
-    components.html(html, height=275, scrolling=False)
+    components.html(html, height=400, scrolling=False)
 
 def render_news():
     st.subheader("Live market headlines")
