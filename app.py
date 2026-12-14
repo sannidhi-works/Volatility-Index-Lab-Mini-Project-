@@ -479,7 +479,7 @@ def render_translation_widget(title, summary="", source_language="en", key="tran
   <div id="status" aria-live="polite">Showing the publisher's original headline and excerpt.</div>
   <h3 id="title"></h3>
   <p id="summary"></p>
-  <div class="foot">In-page translation by MyMemory. The selected text is sent to the translation service only when you choose a language. The publisher link remains available above.</div>
+  <div class="foot">In-page translation by MyMemory. The selected headline and excerpt are sent only when you choose a language. Anonymous use is limited to 5,000 characters/day; very long text is split into safe-size segments. The publisher link remains available above.</div>
 
 <script>
 (function () {
@@ -607,7 +607,7 @@ def render_translation_widget(title, summary="", source_language="en", key="tran
 </body>
 </html>'''.replace("__PAYLOAD__", payload)
 
-    components.html(html, height=275, scrolling=False, key=key)
+    components.html(html, height=275, scrolling=False)
 
 def render_news():
     st.subheader("Live market headlines")
