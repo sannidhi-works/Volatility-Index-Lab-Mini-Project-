@@ -38,15 +38,15 @@ def render_nse_reports():
     reported_spots = pd.to_numeric(contracts["spot"], errors="coerce").dropna()
     reported_spots = reported_spots.loc[reported_spots.gt(0) & reported_spots.map(isfinite)]
     if not reported_spots.empty:
-        st.metric("NIFTY underlying from report", f"₹{reported_spots.median():,.2f}")
-    fields = {"close": "Close (₹)", "settlement": "Settlement (₹)", "volume": "Volume",
+        st.metric("NIFTY underlying from report", f"{reported_spots.median():,.2f} pts")
+    fields = {"close": "Option premium close (₹/unit)", "settlement": "Option settlement (₹/unit)", "volume": "Volume",
               "open_interest": "Open interest"}
     table = pd.concat([
         contracts.loc[contracts["side"].eq(side)].set_index("strike")[list(fields)].rename(
             columns={field: f"{name} {label}" for field, label in fields.items()}
         )
         for side, name in (("CE", "Call"), ("PE", "Put"))
-    ], axis=1).sort_index().rename_axis("Strike (₹)")
+    ], axis=1).sort_index().rename_axis("Strike (index points)")
     st.dataframe(table)
     if sys.platform != "emscripten":
         st.download_button("Download filtered chain", table.to_csv().encode(),
