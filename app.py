@@ -2,12 +2,12 @@ from io import BytesIO
 from pathlib import Path
 import json
 import sys
-from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from marketlab.data import MIN_FORECAST_SESSIONS, analyze_headline, prepare, synthetic_data
 from marketlab.forecast import FUSED, GARCH, HAR, PRICE, TEXT, dm_test, evaluate, volatility_backtest
@@ -408,11 +408,8 @@ def render_headline():
         "This is an educational headline-reading aid. It uses a small keyword dictionary and fixed event explanations; "
         "it does not understand the full article, measure the actual market reaction, or produce a buy/sell recommendation."
     )
-    encoded = quote(combined)
-    targets = [("हिन्दी", "hi"), ("ಕನ್ನಡ", "kn"), ("தமிழ்", "ta"), ("తెలుగు", "te")]
-    cols = st.columns(4)
-    for col, (label, code) in zip(cols, targets):
-        col.link_button(label, f"https://translate.google.com/?sl=auto&tl={code}&text={encoded}&op=translate")
+    original_language = "hi" if any("\u0900" <= char <= "\u097f" for char in combined) else "en"
+    render_translation_widget(title, summary, source_language=original_language, key="manual_headline_translation")
 
 
 def headline_context(title, summary):
@@ -442,9 +439,182 @@ def headline_context(title, summary):
     return "General market context: identify the company or index affected, the reported event, its timing and the source document. The direction and size of any price impact cannot be inferred from this headline alone."
 
 
+
+def render_translation_widget(title, summary="", source_language="en", key="translation"):
+    """Render an in-page translation control; text is sent only after a language is chosen."""
+    payload = json.dumps({
+        "title": str(title or ""),
+        "summary": str(summary or ""),
+        "source": "hi" if str(source_language).lower().startswith("hi") else "en",
+    }, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+    html = r'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 10px 12px 14px; color: #d8e1e8; background: #0b121a; font: 14px system-ui, sans-serif; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-bottom: 10px; }
+  button { border: 1px solid #34495b; background: #13212d; color: #dce7ef; padding: 7px 12px; border-radius: 4px; cursor: pointer; font: 600 13px system-ui, sans-serif; }
+  button:hover { border-color: #ffb84d; color: #ffcf83; }
+  button.active { background: #3b2c17; border-color: #ffb84d; color: #ffd18a; }
+  button:disabled { opacity: .5; cursor: wait; }
+  #status { color: #9fb1bf; font-size: 12px; min-height: 18px; margin: 2px 0 8px; }
+  #title { font-size: 16px; font-weight: 700; line-height: 1.45; margin: 0 0 8px; color: #f1f5f8; }
+  #summary { margin: 0; color: #c0ccd5; line-height: 1.6; white-space: pre-wrap; }
+  .foot { color: #8296a6; font-size: 11px; margin-top: 12px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button type="button" data-lang="hi">हिन्दी</button>
+    <button type="button" data-lang="kn">ಕನ್ನಡ</button>
+    <button type="button" data-lang="ta">தமிழ்</button>
+    <button type="button" data-lang="te">తెలుగు</button>
+    <button type="button" id="original" class="active">View original</button>
+  </div>
+  <div id="status" aria-live="polite">Showing the publisher's original headline and excerpt.</div>
+  <h3 id="title"></h3>
+  <p id="summary"></p>
+  <div class="foot">In-page translation by MyMemory. The selected text is sent to the translation service only when you choose a language. The publisher link remains available above.</div>
+
+<script>
+(function () {
+  const item = __PAYLOAD__;
+  const titleNode = document.getElementById("title");
+  const summaryNode = document.getElementById("summary");
+  const statusNode = document.getElementById("status");
+  const originalButton = document.getElementById("original");
+  const buttons = Array.from(document.querySelectorAll("[data-lang]"));
+  const names = {hi:"Hindi", kn:"Kannada", ta:"Tamil", te:"Telugu"};
+
+  function decodeEntities(value) {
+    const area = document.createElement("textarea");
+    area.innerHTML = value;
+    return area.value;
+  }
+  function setText(title, summary) {
+    titleNode.textContent = title || "";
+    summaryNode.textContent = summary || "";
+    summaryNode.classList.toggle("hidden", !summary);
+  }
+  function activate(target) {
+    buttons.forEach(button => button.classList.toggle("active", button.dataset.lang === target));
+    originalButton.classList.toggle("active", !target);
+  }
+  setText(item.title, item.summary);
+
+  function utf8Length(value) {
+    return new TextEncoder().encode(value).length;
+  }
+  function splitText(value, maxBytes=430) {
+    const words = value.match(/\s+|[^\s]+/gu) || [];
+    const output = [];
+    let current = "";
+    for (const word of words) {
+      if (utf8Length(current + word) <= maxBytes) {
+        current += word;
+        continue;
+      }
+      if (current.trim()) output.push(current.trim());
+      current = "";
+      if (utf8Length(word) <= maxBytes) {
+        current = word;
+        continue;
+      }
+      let part = "";
+      for (const character of Array.from(word)) {
+        if (utf8Length(part + character) > maxBytes && part) {
+          output.push(part);
+          part = "";
+        }
+        part += character;
+      }
+      current = part;
+    }
+    if (current.trim()) output.push(current.trim());
+    return output;
+  }
+
+  async function translateSegment(segment, target) {
+    const params = new URLSearchParams({
+      q: segment,
+      langpair: item.source + "|" + target
+    });
+    const response = await fetch("https://api.mymemory.translated.net/get?" + params.toString(), {
+      method: "GET",
+      mode: "cors",
+      cache: "no-store"
+    });
+    if (!response.ok) throw new Error("Translation service returned HTTP " + response.status + ".");
+    const result = await response.json();
+    if (Number(result.responseStatus) !== 200 || !result.responseData || !result.responseData.translatedText) {
+      throw new Error(result.responseDetails || "The translation service could not translate this text.");
+    }
+    return decodeEntities(result.responseData.translatedText);
+  }
+
+  async function translateText(text, target) {
+    if (!text) return "";
+    const chunks = splitText(text);
+    const translated = [];
+    for (let index = 0; index < chunks.length; index++) {
+      statusNode.textContent = "Translating " + names[target] + "… part " + (index + 1) + " of " + chunks.length;
+      translated.push(await translateSegment(chunks[index], target));
+    }
+    return translated.join(" ");
+  }
+
+  buttons.forEach(button => {
+    button.addEventListener("click", async () => {
+      const target = button.dataset.lang;
+      activate(target);
+      if (target === item.source) {
+        setText(item.title, item.summary);
+        statusNode.textContent = "This story is already labelled in " + names[target] + "; showing the original.";
+        return;
+      }
+      buttons.forEach(control => control.disabled = true);
+      originalButton.disabled = true;
+      statusNode.textContent = "Connecting to the translation service…";
+      try {
+        const translatedTitle = await translateText(item.title, target);
+        const translatedSummary = await translateText(item.summary, target);
+        setText(translatedTitle, translatedSummary);
+        statusNode.textContent = "Translated into " + names[target] + ".";
+      } catch (error) {
+        setText(item.title, item.summary);
+        activate("");
+        statusNode.textContent = "Translation unavailable: " + (error && error.message ? error.message : "please try again later.") +
+          " The free service has a daily usage limit; the original remains available.";
+      } finally {
+        buttons.forEach(control => control.disabled = false);
+        originalButton.disabled = false;
+      }
+    });
+  });
+
+  originalButton.addEventListener("click", () => {
+    setText(item.title, item.summary);
+    statusNode.textContent = "Showing the publisher's original headline and excerpt.";
+    activate("");
+  });
+})();
+</script>
+</body>
+</html>'''.replace("__PAYLOAD__", payload)
+
+    components.html(html, height=275, scrolling=False, key=key)
+
 def render_news():
     st.subheader("Live market headlines")
-    st.caption("Public RSS headlines and publisher-provided excerpts, refreshed on a schedule. These are not NSE price data or investment recommendations.")
+    st.caption(
+        "Select a publisher headline, read its short excerpt, and translate it here without leaving the dashboard. "
+        "The complete report remains available from the publisher."
+    )
     path = Path(__file__).resolve().parent / "news.json"
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -456,32 +626,47 @@ def render_news():
     if not items:
         st.warning("No feed items are available yet. The panel will populate after the scheduled collector runs.")
         return
-    sources = sorted({item.get("source", "News feed") for item in items})
-    selected = st.selectbox("Source", ["All sources"] + sources, key="news_source_filter")
-    filtered = [item for item in items if selected == "All sources" or item.get("source") == selected]
-    st.caption(f"{len(filtered)} headlines · RSS excerpts only · Open the publisher page for full reporting")
-    for index, item in enumerate(filtered[:24]):
-        title = str(item.get("title", "Untitled headline"))[:300]
-        summary = str(item.get("summary", "")).strip()[:650]
-        source = str(item.get("source", "News feed"))
-        language = str(item.get("language", "English"))
-        published = str(item.get("published_at", "Time not supplied"))
-        link = str(item.get("link", ""))
-        st.markdown(f'<div class="news-meta">{source} · {language} · {published}</div>', unsafe_allow_html=True)
-        st.markdown(f"**{title}**")
-        if summary:
-            st.write(summary)
-        st.markdown("**What it may mean:** " + headline_context(title, summary))
-        st.caption("Rule-based educational context, not a forecast or recommendation. Verify the full report and official exchange filing.")
-        if link.startswith("https://"):
-            st.link_button("Read original report ↗", link, key=f"news_source_{index}")
-        encoded = quote(title + (". " + summary if summary else ""))
-        targets = [("हिन्दी", "hi"), ("ಕನ್ನಡ", "kn"), ("தமிழ்", "ta"), ("తెలుగు", "te")]
-        cols = st.columns(4)
-        for col, (label, code) in zip(cols, targets):
-            col.link_button(label, f"https://translate.google.com/?sl=auto&tl={code}&text={encoded}&op=translate")
-        st.divider()
 
+    sources = sorted({item.get("source", "News feed") for item in items})
+    selected_source = st.selectbox("Publisher", ["All sources"] + sources, key="news_source_filter")
+    filtered = [
+        item for item in items
+        if selected_source == "All sources" or item.get("source") == selected_source
+    ][:48]
+    st.caption(f"{len(filtered)} available headlines · RSS excerpts only · Feed refresh time is shown above.")
+
+    selected_index = st.selectbox(
+        "Choose a headline",
+        list(range(len(filtered))),
+        format_func=lambda i: (
+            f"{filtered[i].get('source', 'News')} · "
+            f"{str(filtered[i].get('title', 'Untitled headline'))[:115]}"
+        ),
+        key="news_story_selection",
+    )
+    item = filtered[selected_index]
+    title = str(item.get("title", "Untitled headline"))[:300]
+    summary = str(item.get("summary", "")).strip()[:650]
+    source = str(item.get("source", "News feed"))
+    language = str(item.get("language", "English"))
+    published = str(item.get("published_at", "Time not supplied"))
+    link = str(item.get("link", ""))
+
+    st.markdown(f'<div class="news-meta">{source} · {language} · {published}</div>', unsafe_allow_html=True)
+    if link.startswith("https://"):
+        st.link_button("Open original publisher article ↗", link)
+    render_translation_widget(
+        title,
+        summary,
+        source_language="hi" if language.lower().startswith("hi") else "en",
+        key=f"news_translation_{selected_index}",
+    )
+    st.markdown("### What this headline may mean")
+    st.write(headline_context(title, summary))
+    st.caption(
+        "This is rule-based educational context, not a live market-impact model or investment recommendation. "
+        "Check the full report and official exchange filing before interpreting the story."
+    )
 
 def render_options(spot, forecast_inputs):
     st.subheader("European option pricing")
