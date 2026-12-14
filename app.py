@@ -670,62 +670,212 @@ def render_news():
     )
 
 def render_options(spot, forecast_inputs):
-    st.subheader("European option pricing")
-    st.caption("The NIFTY underlying and strike are quoted in index points. Option premiums and modeled payoffs are in Indian rupees per index unit. This is a simplified European-option pricing scenario.")
-    spot = st.number_input("Underlying spot (index points)", min_value=0.01, value=spot)
-    left, middle, right = st.columns(3)
-    kind = left.selectbox("Option type", ["Call", "Put"])
-    strike = left.number_input("Strike (index points)", min_value=max(spot * 0.001, 1e-12),
-                               max_value=spot * 100, value=spot)
-    days = middle.number_input("Calendar days to expiry", min_value=1, max_value=730, value=30)
-    rate = middle.number_input("Risk-free rate (%)", min_value=-10.0, max_value=35.0, value=6.5) / 100
-    yield_rate = right.number_input("Continuous dividend yield (%)", min_value=0.0, max_value=35.0, value=1.2) / 100
-    volatility_modes = ["Manual", "Market option premium"]
-    if forecast_inputs is not None:
-        volatility_modes.insert(1, "Fused forecast")
-    vol_source = right.selectbox("Volatility assumption", volatility_modes)
-    if vol_source == "Manual":
-        sigma = right.number_input("Annualized volatility (%)", min_value=0.1, max_value=250.0, value=20.0) / 100
-    elif vol_source == "Fused forecast":
-        prices, news_upload, horizon, refit = forecast_inputs
-        try:
-            news_bytes = read_upload(news_upload) if prices is not None else None
-            _, evaluation, _ = compute(prices, news_bytes, horizon, refit)
-        except (ValueError, TypeError, OverflowError) as error:
-            st.error(str(error))
-            return
-        sigma = float(np.sqrt(evaluation.latest[FUSED]))
-        st.caption("The physical forecast is used as a flat option-pricing scenario across this expiry.")
-    else:
-        market_premium = right.number_input("Observed premium (₹)", min_value=0.0, value=spot * 0.02)
-        try:
-            sigma = implied_volatility(spot, strike, days / 365, rate, yield_rate, market_premium, kind)
-        except ValueError as error:
-            sigma = None
-            st.warning(str(error))
-    paths = st.select_slider("Monte Carlo paths", [2000, 10000, 25000, 50000, 100000], value=25000)
-    if sigma is not None:
-        years = days / 365
-        analytic = black_scholes(spot, strike, years, rate, yield_rate, sigma, kind)
-        price, martingale = monte_carlo(spot, strike, years, rate, yield_rate, sigma, kind, paths, seed=318)
-        option_col, mc_col, sigma_col = st.columns(3)
-        option_col.metric("Black–Scholes–Merton", f"₹{analytic['Price']:,.2f}")
-        mc_col.metric("Monte Carlo price", f"₹{price[0]:,.2f}")
-        sigma_col.metric("Pricing volatility", f"{sigma:.2%}")
-        st.write(f"Monte Carlo standard error ₹{price[1]:,.2f} · 95% interval ₹{price[2]:,.2f} to ₹{price[3]:,.2f}")
-        st.dataframe(pd.Series({key: value for key, value in analytic.items() if key != "Price"},
-                               name="Estimate").round(6), width="stretch")
-        price_range = np.linspace(min(spot, strike) * 0.8, max(spot, strike) * 1.2, 120)
-        intrinsic = np.maximum(price_range - strike if kind == "Call" else strike - price_range, 0)
-        st.line_chart(pd.DataFrame({
-            "Underlying at expiry (index points)": price_range,
-            "Option payoff less premium (₹)": intrinsic - analytic["Price"],
-        }), x="Underlying at expiry (index points)", y="Option payoff less premium (₹)")
-        with st.expander("Risk-neutral martingale check"):
-            st.latex(r"\mathbb{E}_{\mathbb{Q}}[e^{-(r-q)T} S_T] = S_0")
-            st.write(f"Discounted total-return estimate {martingale[0]:,.2f} index points · spot {spot:,.2f} points")
-            st.write(f"95% interval {martingale[2]:,.2f} to {martingale[3]:,.2f} index points")
-            st.caption("Simulation uses antithetic pairs. Standard errors use the independent pair means.")
+    st.subheader("Index options workbench")
+    st.caption(
+        "Use this as an educational pricing and payoff laboratory. Index levels and strikes are in points; "
+        "option premiums and P&L are in ₹ per index unit. This is not a live quote or an order-routing tool."
+    )
+    instrument = st.selectbox(
+        "Underlying index",
+        ["NIFTY 50", "BSE SENSEX"],
+        help="The model works with either index. SENSEX spot and option premiums must be entered from a BSE source; the NSE NIFTY bhavcopy does not supply SENSEX contracts."
+    )
+    default_spot = float(spot) if instrument == "NIFTY 50" else 80000.0
+    spot = st.number_input(
+        f"{instrument} latest spot (index points)",
+        min_value=0.01, value=default_spot, step=1.0,
+        help=("For NIFTY, use the latest close from your uploaded NSE index data. "
+              "For SENSEX, replace the illustrative starting value with the latest BSE close.")
+    )
+    if instrument == "BSE SENSEX":
+        st.warning(
+            "SENSEX mode is a manual scenario calculator, not a connected BSE option-chain feed. "
+            "Do not treat the prefilled spot as a live market value."
+        )
+    tabs = st.tabs(["Option value & Greeks", "Strategy payoff lab", "How to read this"])
+
+    with tabs[0]:
+        st.markdown("#### What is one option worth under these assumptions?")
+        left, middle, right = st.columns(3)
+        kind = left.selectbox("Contract side", ["Call", "Put"])
+        strike = left.number_input("Strike (index points)", min_value=max(spot * 0.001, 1e-12),
+                                   max_value=spot * 100, value=float(spot), step=50.0)
+        days = middle.number_input("Calendar days to expiry", min_value=1, max_value=730, value=30)
+        rate = middle.number_input("Risk-free rate (%)", min_value=-10.0, max_value=35.0, value=6.5) / 100
+        yield_rate = right.number_input("Dividend yield (%)", min_value=0.0, max_value=35.0, value=1.2) / 100
+        volatility_modes = ["Manual assumption", "Market option premium (implied volatility)"]
+        if forecast_inputs is not None:
+            volatility_modes.insert(1, "Volatility forecast (physical-world estimate)")
+        vol_source = right.selectbox(
+            "Where should volatility come from?",
+            volatility_modes,
+            help="Implied volatility is backed out of a traded premium. A market forecast is a different, physical-world estimate; it is not automatically the market's implied volatility."
+        )
+        sigma = None
+        if vol_source == "Manual assumption":
+            sigma = right.number_input("Annualized volatility (%)", min_value=0.1, max_value=250.0, value=20.0) / 100
+        elif vol_source == "Volatility forecast (physical-world estimate)":
+            prices, news_upload, horizon, refit = forecast_inputs
+            try:
+                news_bytes = read_upload(news_upload) if prices is not None else None
+                _, evaluation, _ = compute(prices, news_bytes, horizon, refit)
+                sigma = float(np.sqrt(evaluation.latest[FUSED]))
+                st.caption("Forecast-derived volatility is being used as a simplifying flat-volatility scenario for the selected expiry.")
+            except (ValueError, TypeError, OverflowError) as error:
+                st.error(str(error))
+                return
+        else:
+            market_premium = right.number_input("Observed option premium (₹ per unit)", min_value=0.0, value=spot * 0.02)
+            try:
+                sigma = implied_volatility(spot, strike, days / 365, rate, yield_rate, market_premium, kind)
+            except ValueError as error:
+                st.warning(f"Cannot infer implied volatility from this premium: {error}")
+
+        if sigma is not None:
+            years = days / 365
+            analytic = black_scholes(spot, strike, years, rate, yield_rate, sigma, kind)
+            paths = st.select_slider("Monte Carlo simulation paths", [2000, 10000, 25000, 50000, 100000], value=25000)
+            price, martingale = monte_carlo(spot, strike, years, rate, yield_rate, sigma, kind, paths, seed=318)
+            option_col, mc_col, sigma_col = st.columns(3)
+            option_col.metric("Theoretical premium · BSM", f"₹{analytic['Price']:,.2f}")
+            mc_col.metric("Monte Carlo estimate", f"₹{price[0]:,.2f}")
+            sigma_col.metric("Volatility assumption", f"{sigma:.2%}")
+            st.caption(
+                "BSM is the closed-form benchmark. Monte Carlo is a simulation cross-check under the same assumptions; "
+                "a close match does not prove the assumptions match the real market."
+            )
+            st.write(f"Monte Carlo sampling error: ₹{price[1]:,.2f} · approximate 95% simulation interval: ₹{price[2]:,.2f}–₹{price[3]:,.2f}")
+            st.markdown("#### Greeks — how the premium may react")
+            greek_help = {
+                "Delta": "Approximate premium change in ₹ for a 1-point move in the index, for one option unit.",
+                "Gamma": "How much Delta may change after another 1-point index move.",
+                "Vega / vol point": "Approximate premium change in ₹ for a 1 percentage-point change in volatility.",
+                "Theta / calendar day": "Approximate daily time-decay in ₹, holding other inputs constant.",
+                "Rho / rate point": "Approximate premium change in ₹ for a 1 percentage-point rate change."
+            }
+            greek_cols = st.columns(5)
+            for col, key in zip(greek_cols, greek_help):
+                col.metric(key, f"{analytic[key]:,.4f}", help=greek_help[key])
+            st.info(
+                f"Plain English: this {kind.lower()} has a model premium of ₹{analytic['Price']:,.2f} per unit. "
+                f"Delta is {analytic['Delta']:.3f}; a 100-point index move would imply roughly "
+                f"₹{analytic['Delta'] * 100:,.2f} premium change per unit only as a small-move approximation. "
+                f"Theta is {analytic['Theta / calendar day']:.3f} per calendar day under unchanged inputs."
+            )
+            st.markdown("#### Expiry payoff for this single option")
+            lot_size = st.number_input("Contract quantity (units)", min_value=1, max_value=100000, value=1,
+                                       help="Set this to the current exchange lot size if you want an approximate per-contract P&L. Lot sizes can change; verify the current contract specification.")
+            terminal = np.linspace(max(0.0, min(spot, strike) * 0.65), max(spot, strike) * 1.35, 180)
+            intrinsic = np.maximum(terminal - strike, 0) if kind == "Call" else np.maximum(strike - terminal, 0)
+            pnl_unit = intrinsic - analytic["Price"]
+            payoff = pd.DataFrame({
+                "Expiry index level (points)": terminal,
+                "P&L per unit (₹)": pnl_unit,
+                "P&L for entered quantity (₹)": pnl_unit * lot_size,
+                "Break-even": np.zeros(len(terminal))
+            })
+            st.line_chart(payoff, x="Expiry index level (points)", y=["P&L per unit (₹)", "Break-even"])
+            breakeven = strike + analytic["Price"] if kind == "Call" else strike - analytic["Price"]
+            st.write(f"**Break-even at expiry:** {breakeven:,.2f} index points · **Maximum loss for buyer:** ₹{analytic['Price'] * lot_size:,.2f} (premium paid, excluding costs).")
+            st.caption("The payoff chart is at expiry. Before expiry, the option can still have time value and its price also responds to volatility and time.")
+            with st.expander("Model diagnostics"):
+                st.latex(r"\mathbb{E}_{\mathbb{Q}}[e^{-(r-q)T} S_T] = S_0")
+                st.write(f"Discounted total-return estimate {martingale[0]:,.2f} index points · spot {spot:,.2f} points")
+                st.write(f"95% simulation interval {martingale[2]:,.2f} to {martingale[3]:,.2f} index points")
+                st.caption("Simulation uses antithetic pairs. This diagnostic checks the simulated risk-neutral process, not trading profitability.")
+
+    with tabs[1]:
+        st.markdown("#### Build a basic multi-leg strategy")
+        strategy = st.selectbox(
+            "Strategy",
+            ["Long call", "Long put", "Bull call spread", "Bear put spread", "Long straddle", "Long strangle"],
+            help="These are defined payoff templates. Premiums are manual inputs unless you separately verify them against an exchange option chain."
+        )
+        lot_size = st.number_input("Lot quantity (units)", min_value=1, max_value=100000, value=1, key="strategy_lot")
+        a, b, c = st.columns(3)
+        if strategy in ["Long call", "Long put"]:
+            k = a.number_input("Strike (points)", min_value=1.0, value=float(spot), step=50.0, key="single_k")
+            premium = b.number_input("Premium paid (₹/unit)", min_value=0.0, value=200.0, key="single_p")
+            terminal = np.linspace(max(0.0, min(spot, k) * 0.65), max(spot, k) * 1.35, 220)
+            intrinsic = np.maximum(terminal-k, 0) if strategy == "Long call" else np.maximum(k-terminal, 0)
+            pnl = intrinsic-premium
+            be = [k+premium] if strategy == "Long call" else [k-premium]
+            max_loss = premium
+            max_profit = "Unlimited" if strategy == "Long call" else f"₹{max(k-premium, 0):,.2f}/unit"
+        elif strategy in ["Bull call spread", "Bear put spread"]:
+            k1 = a.number_input("Lower strike (points)", min_value=1.0, value=float(spot-100), step=50.0, key="spread_k1")
+            k2 = b.number_input("Higher strike (points)", min_value=k1+0.01, value=float(spot+100), step=50.0, key="spread_k2")
+            debit_long = c.number_input("Premium paid on long leg (₹/unit)", min_value=0.0, value=250.0, key="spread_debit")
+            credit_short = st.number_input("Premium received on short leg (₹/unit)", min_value=0.0, value=150.0, key="spread_credit")
+            terminal = np.linspace(max(0.0, k1*0.65), k2*1.35, 220)
+            if strategy == "Bull call spread":
+                pnl = np.maximum(terminal-k1,0)-np.maximum(terminal-k2,0)-debit_long+credit_short
+                be = [k1+debit_long-credit_short]
+            else:
+                pnl = np.maximum(k2-terminal,0)-np.maximum(k1-terminal,0)-debit_long+credit_short
+                be = [k2-(debit_long-credit_short)]
+            max_loss = max(debit_long-credit_short, 0)
+            max_profit = f"₹{max(k2-k1-(debit_long-credit_short), 0):,.2f}/unit"
+        else:
+            k = a.number_input("Central / lower strike (points)", min_value=1.0, value=float(spot), step=50.0, key="combo_k1")
+            if strategy == "Long straddle":
+                call_p = b.number_input("Call premium paid (₹/unit)", min_value=0.0, value=150.0, key="straddle_c")
+                put_p = c.number_input("Put premium paid (₹/unit)", min_value=0.0, value=150.0, key="straddle_p")
+                terminal = np.linspace(max(0.0,k*0.6), k*1.4, 220)
+                pnl = np.maximum(terminal-k,0)+np.maximum(k-terminal,0)-call_p-put_p
+                be = [k-(call_p+put_p), k+(call_p+put_p)]
+                max_loss = call_p+put_p
+            else:
+                k2 = b.number_input("Upper strike (points)", min_value=k+0.01, value=float(spot+300), step=50.0, key="strangle_k2")
+                put_p = c.number_input("Put premium paid (₹/unit)", min_value=0.0, value=100.0, key="strangle_p")
+                call_p = st.number_input("Call premium paid (₹/unit)", min_value=0.0, value=100.0, key="strangle_c")
+                terminal = np.linspace(max(0.0,k*0.6), k2*1.4, 220)
+                pnl = np.maximum(k-terminal,0)+np.maximum(terminal-k2,0)-put_p-call_p
+                be = [k-(put_p+call_p), k2+(put_p+call_p)]
+                max_loss = put_p+call_p
+            max_profit = "Unlimited"
+        chart = pd.DataFrame({
+            "Expiry index level (points)": terminal,
+            "Strategy P&L (₹ per unit)": pnl,
+            "Break-even baseline": np.zeros(len(terminal))
+        })
+        st.line_chart(chart, x="Expiry index level (points)", y=["Strategy P&L (₹ per unit)", "Break-even baseline"])
+        best = float(np.nanmax(pnl))
+        worst = float(np.nanmin(pnl))
+        m1,m2,m3 = st.columns(3)
+        m1.metric("Best result in displayed range", f"₹{best*lot_size:,.2f}", help="Range-limited for strategies with unlimited upside.")
+        m2.metric("Worst result in displayed range", f"₹{worst*lot_size:,.2f}")
+        m3.metric("Quantity", f"{lot_size:,} units")
+        st.write("**Break-even level(s):** " + " · ".join(f"{x:,.2f} pts" for x in be))
+        st.write(f"**Maximum loss from premium/debit (theoretical):** ₹{max_loss*lot_size:,.2f} · **Maximum profit:** {max_profit}")
+        st.caption("These templates assume all legs are opened at the entered premiums and held to expiry. They exclude brokerage, STT, exchange charges, GST, slippage, margin, early adjustments and liquidity effects. The displayed best/worst values are limited to the chart's price range.")
+        if strategy in ["Bull call spread", "Bear put spread"] and debit_long < credit_short:
+            st.warning("The entered short-leg credit exceeds the long-leg debit. Check the premiums and leg directions; this template expects a net debit.")
+
+    with tabs[2]:
+        st.markdown("#### A quick guide for a newer trader")
+        st.write(
+            "**Call:** gives the buyer the right to benefit if the index finishes above the strike. "
+            "**Put:** gives the buyer the right to benefit if it finishes below the strike. "
+            "The buyer pays a premium; that premium is normally the buyer's maximum loss at expiry."
+        )
+        st.write(
+            "**European:** exercise/settlement is determined at expiry, not an instruction to buy a European-market product. "
+            "NIFTY and SENSEX index options are index derivatives; the index itself is not delivered."
+        )
+        st.write(
+            "**Black–Scholes–Merton:** a theoretical benchmark using spot, strike, time, rates, dividend yield and volatility. "
+            "**Monte Carlo:** simulates many possible expiry levels and averages discounted payoffs. They are two calculations under the same assumptions, not two independent market opinions."
+        )
+        st.write(
+            "**Implied volatility (IV):** the volatility that makes the model price match an observed option premium. "
+            "**Greeks:** sensitivities that describe how the theoretical premium may respond to small changes in spot, time, volatility or rates."
+        )
+        st.warning(
+            "A model price is not a buy/sell signal. For expert-grade use, validate the actual bid/ask, volume, open interest, "
+            "expiry, lot size, implied-volatility skew, volatility term structure and transaction costs from the exchange. "
+            "This page is a research aid, not a broker-connected execution or margin calculator."
+        )
 
 
 def render_backtest(market, predictions):
