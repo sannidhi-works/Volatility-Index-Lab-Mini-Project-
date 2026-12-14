@@ -573,6 +573,7 @@ def render_translation_widget(title, summary="", source_language="en", key="tran
       const target = button.dataset.lang;
       activate(target);
       if (target === item.source) {
+        activate("");
         setText(item.title, item.summary);
         statusNode.textContent = "This story is already labelled in " + names[target] + "; showing the original.";
         return;
