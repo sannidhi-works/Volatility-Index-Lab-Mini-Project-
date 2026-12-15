@@ -20,6 +20,9 @@ def main():
     news_path = root / "news.json"
     if not news_path.exists():
         news_path.write_text(json.dumps({"updated_at": "No scheduled feed refresh yet", "items": [], "feed_errors": []}), encoding="utf-8")
+    archive_path = root / "news_archive.jsonl"
+    if not archive_path.exists():
+        archive_path.write_text("", encoding="utf-8")
     paths = [root / name for name in names]
     paths.extend(sorted((root / "marketlab").glob("*.py")))
     paths.extend(sorted((root / "scripts").glob("*.py")))
