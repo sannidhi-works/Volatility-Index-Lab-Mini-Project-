@@ -15,6 +15,7 @@ from marketlab.nse import (MAX_REPORT_BATCH_BYTES, MAX_REPORT_BATCH_MB, MAX_REPO
                            NSE_INDEX_HISTORY, NSE_REPORTS, normalize_index_reports)
 from marketlab.nse_view import render_nse_reports
 from marketlab.options import black_scholes, implied_volatility, monte_carlo
+from marketlab.news_impact import forecast_news_impact, load_archive
 
 st.set_page_config(page_title="NIFTY Volatility Terminal", layout="wide")
 
@@ -302,11 +303,16 @@ def render_forecast(market, evaluation, signal_source, horizon):
     else:
         st.caption("News-model comparison is hidden because this upload contains market prices but no timestamped historical headlines. That avoids showing a meaningless text-only comparison.")
 
-def render_headline():
-    st.subheader("Understand a market headline")
+def render_headline(prices=None):
+    st.subheader("News Impact Lab · NIFTY point outlook")
     st.write(
-        "Use this page to translate a financial headline into the event behind it, the possible "
-        "market transmission channel and the facts worth checking before forming a view on NIFTY."
+        "This is the research core of the project: test whether Indian financial headlines, "
+        "including Hindi and Hinglish coverage, contain information about NIFTY's next 1, 2 or 5-session move."
+    )
+    st.info(
+        "Important: a headline is not a market forecast by itself. The numeric TF-IDF forecast is enabled only "
+        "after enough timestamped headlines can be matched to subsequent NIFTY closes. Until then, this page "
+        "shows the data build-up and event context rather than inventing point targets."
     )
     news_path = Path(__file__).resolve().parent / "news.json"
     try:
@@ -316,128 +322,176 @@ def render_headline():
     except (OSError, ValueError, TypeError):
         items, refreshed = [], "News feed not available"
 
-    mode = st.radio(
-        "Headline source",
-        ["Choose a live news headline", "Paste a headline"],
-        horizontal=True,
-        key="headline_source_mode",
+    st.markdown(f'<div class="terminal-kicker">HEADLINE FEED · {refreshed}</div>', unsafe_allow_html=True)
+    archive = load_archive()
+    uploaded_archive = st.file_uploader(
+        "Optional: upload a historical Hindi / Hinglish / English news CSV",
+        type=["csv"], key="historical_news_archive",
+        help="Required columns: published_at (with timezone, e.g. +05:30 or Z) and headline. Optional: summary, source, language. This is how you can backfill historical news to train and validate the model."
     )
-    title, summary, source, published, link = "", "", "", "", ""
-    original_language = "en"
-    if mode == "Choose a live news headline":
-        if not items:
-            st.warning("The live news feed has no headlines at the moment. Choose “Paste a headline” to analyse one yourself.")
-            return
-        options = list(range(min(len(items), 48)))
-        chosen = st.selectbox(
-            "Select a recent headline",
-            options,
-            format_func=lambda i: f"{items[i].get('source', 'News')} · {items[i].get('title', 'Untitled')[:105]}",
-            key="headline_live_selection",
-        )
-        item = items[chosen]
-        title = str(item.get("title", "")).strip()
-        summary = str(item.get("summary", "")).strip()
-        source = str(item.get("source", "News publisher"))
-        published = str(item.get("published_at", "Publication time not supplied"))
-        link = str(item.get("link", ""))
-        original_language = "hi" if str(item.get("language", "English")).lower().startswith("hi") else "en"
-        st.caption(f"Feed refreshed: {refreshed}")
-    else:
-        title = st.text_area(
-            "Paste the headline",
-            placeholder="Example: RBI keeps the repo rate unchanged...",
-            max_chars=600,
-            key="headline_manual_text",
-        ).strip()
-        summary = st.text_area(
-            "Optional article summary or extra context",
-            placeholder="Paste a short excerpt if available. Avoid pasting the entire article.",
-            max_chars=1200,
-            key="headline_manual_summary",
-        ).strip()
-        input_language = st.selectbox("Original text language", ["English", "Hindi"], key="headline_input_language")
-        original_language = "hi" if input_language == "Hindi" else "en"
-        source = "User-provided text"
-        published = "Not supplied"
+    if uploaded_archive is not None:
+        try:
+            backfill = pd.read_csv(BytesIO(uploaded_archive.getvalue()))
+            if not {"published_at", "headline"}.issubset(backfill.columns):
+                raise ValueError("Historical news CSV needs published_at and headline columns.")
+            archive.extend(backfill.fillna("").to_dict("records"))
+            st.caption(f"Loaded {len(backfill):,} historical headline rows for this session only.")
+        except (ValueError, TypeError, UnicodeDecodeError) as error:
+            st.error(f"Could not read historical news CSV: {error}")
 
-    if not title:
-        st.info("Select a live headline or paste one above to see its explanation.")
+    source_col, status_col = st.columns(2)
+    source_col.metric("Archived headlines", f"{len(archive):,}")
+    status_col.metric("Live headlines available", f"{len(items):,}")
+    st.caption(
+        "The archive is built automatically from public RSS feeds on scheduled weekday refreshes. "
+        "It begins accumulating from the date this feature is deployed; it cannot reconstruct old headlines retroactively."
+    )
+
+    if items:
+        choices = list(range(min(len(items), 48)))
+        selected = st.multiselect(
+            "Select the current headline(s) to test (up to 10)",
+            choices,
+            format_func=lambda i: f"{items[i].get('source', 'News')} · {str(items[i].get('title', ''))[:100]}",
+            default=choices[:1],
+            key="impact_live_headlines",
+        )
+    else:
+        selected = []
+        st.warning("No current RSS headlines are available. Paste a headline below to inspect its event context.")
+
+    manual = st.text_area(
+        "Add a Hindi / Hinglish / English headline or official alert",
+        placeholder="उदाहरण: Adani group shares fall after regulatory action... / RBI ने रेपो रेट में बदलाव किया...",
+        max_chars=1600, key="impact_manual_headline"
+    ).strip()
+    context_text = st.text_area(
+        "Additional verified context (optional): policy, RBI / SEBI / government circular, IMD weather or cyclone alert",
+        placeholder="Paste a short official bulletin or factual context. Include source and date where possible.",
+        max_chars=1600, key="impact_context_text"
+    ).strip()
+    current = [
+        {"title": str(items[i].get("title", "")), "summary": str(items[i].get("summary", "")),
+         "source": str(items[i].get("source", "")), "published_at": str(items[i].get("published_at", ""))}
+        for i in selected
+    ]
+    if manual:
+        current.append({"title": manual, "summary": "", "source": "User-provided headline"})
+    if context_text:
+        current.append({"title": context_text, "summary": "", "source": "User-provided official context"})
+    combined = " ".join(f"{row.get('title', '')} {row.get('summary', '')}" for row in current).strip()
+
+    if combined:
+        st.markdown("### What kind of event is this?")
+        lowered = combined.casefold()
+        categories = {
+            "Corporate / constituent company": ("adani", "reliance", "hdfc", "icici", "tcs", "infosys", "company", "shares", "stock", "कंपनी", "शेयर"),
+            "RBI / rates / banking policy": ("rbi", "repo", "inflation", "banking", "सेबी", "रेपो", "ब्याज", "महंगाई", "मुद्रास्फीति"),
+            "Government / regulation / tax": ("government", "policy", "regulation", "sebi", "tax", "सरकार", "नियम", "नीति", "टैक्स"),
+            "Weather / agriculture / energy": ("monsoon", "rainfall", "cyclone", "flood", "drought", "heatwave", "weather", "मॉनसून", "बारिश", "चक्रवात", "बाढ़", "सूखा"),
+            "Geopolitics / global risk": ("war", "sanction", "tariff", "geopolit", "crude", "oil", "युद्ध", "प्रतिबंध", "टैरिफ", "कच्चा तेल"),
+            "Institutional flows / market positioning": ("fii", "fpi", "dii", "foreign investor", "fund flow", "विदेशी निवेशक"),
+        }
+        matched = [name for name, terms in categories.items() if any(term in lowered for term in terms)]
+        if matched:
+            st.write(" · ".join(matched))
+        else:
+            st.write("No event class confidently identified from the text.")
+        signal = analyze_headline(combined)
+        tone = "Positive keyword balance" if signal["score"] > 0 else "Negative keyword balance" if signal["score"] < 0 else "No clear dictionary signal"
+        st.caption(
+            f"Simple bilingual keyword screen: {tone}. "
+            "This is descriptive only; it is not the TF-IDF forecast and does not measure event severity."
+        )
+        st.markdown("### Why might the index react?")
+        st.write(
+            "A company story matters to NIFTY only to the extent that the affected company is a current constituent "
+            "and has a meaningful index weight. A group name is not the same as an index constituent: check the "
+            "specific listed entity, current NIFTY weight, direct/indirect exposures and whether the news was unexpected."
+        )
+        st.write(
+            "Policy news can move rates, banks, currency and valuations. Weather can affect agriculture, power, "
+            "insurance, logistics and inflation, but only when the event has a credible economic transmission channel. "
+            "Global risk and crude-oil news can affect the broader risk appetite and input costs."
+        )
+        if items and selected:
+            first = items[selected[0]]
+            if str(first.get("link", "")).startswith("https://"):
+                st.link_button("Open selected original report", first["link"])
+            render_translation_widget(
+                str(first.get("title", "")), str(first.get("summary", "")),
+                source_language="hi" if str(first.get("language", "")).lower().startswith("hi") else "en",
+                key="impact_translation"
+            )
+
+    st.markdown("### NIFTY point outlook · 1 / 2 / 5 sessions")
+    if prices is None or len(prices) < 100:
+        st.warning(
+            "Upload at least 100 real NIFTY sessions in the Research inputs sidebar. "
+            "The model needs actual index closes to express predicted returns as index points."
+        )
+        return
+    if not combined:
+        st.info("Select one or more current headlines, or paste a headline / official alert, to run the impact model.")
         return
 
-    st.divider()
-    st.caption(f"{source} · {published}")
-    if link.startswith("https://"):
-        st.link_button("Open original publisher report", link)
-    render_translation_widget(title, summary, source_language=original_language, key="manual_headline_translation")
-
-    combined = f"{title}. {summary}"
-    signal = analyze_headline(combined)
-    context = headline_context(title, summary)
-    has_cues = bool(signal["evidence"])
-    sentiment = (
-        "Positive language cues" if signal["score"] > 0
-        else "Negative language cues" if signal["score"] < 0
-        else "No clear sentiment cue detected"
+    try:
+        result = forecast_news_impact(prices, current, archive=archive)
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        st.error(f"News-impact model could not run: {error}")
+        return
+    st.caption(
+        f"Underlying: NIFTY 50 · latest uploaded close: {result.get('spot', float(prices['close'].iloc[-1])):,.2f} points "
+        f"on {result.get('market_date', 'unknown date')} · archive: {result.get('archive_count', 0):,} headlines · "
+        f"{result.get('matched_sessions', 0):,} sessions with headlines."
     )
-    event = ", ".join(signal["events"]) if signal["events"] else "No event category confidently matched"
-    sentiment_col, event_col, language_col = st.columns(3)
-    sentiment_col.metric("Headline tone (keyword screen)", sentiment)
-    event_col.metric("Possible event category", event)
-    language_col.metric("Script / language cues", signal["language"])
-
-    if has_cues:
-        st.caption(
-            f"Detected words: {', '.join(signal['evidence'])}. "
-            "The score is a simple balance of matched positive and negative words; it is not a confidence score."
+    if result["status"] == "warming_up":
+        st.warning(
+            f"The model is still warming up. It currently has at most {max((v.get('samples', 0) for v in result['horizons'].values()), default=0)} "
+            "usable headline-to-return examples. At least 80 matched trading sessions are required for each horizon. "
+            "Keep the scheduled archive running or upload a timestamped historical news CSV. No numeric forecast is shown yet."
         )
-    else:
-        st.caption(
-            "The simple dictionary did not find a recognised positive or negative word. "
-            "That does not mean the story is neutral or unimportant."
-        )
+    elif result["status"] == "no_headlines":
+        st.warning("No headline text was selected.")
+        return
+    elif result["status"] == "need_market_history":
+        st.warning("The uploaded index history is too short for a point forecast.")
+        return
 
-    st.markdown("### Why might this matter to the market?")
-    st.write(context)
-    st.markdown("### What should a NIFTY trader verify?")
+    cards = st.columns(3)
+    for col, horizon in zip(cards, (1, 2, 5)):
+        row = result["horizons"].get(horizon, {})
+        with col:
+            st.markdown(f"#### {horizon} trading session{'s' if horizon > 1 else ''}")
+            if not row.get("ready"):
+                st.metric("Forecast", "Training data needed")
+                st.caption(f"{row.get('samples', 0)} / {row.get('required', 80)} labelled sessions")
+                continue
+            move = row["expected_points"]
+            col.metric("Modelled NIFTY move", f"{move:+,.0f} pts", delta=f"{row['return_pct']:+.2f}%")
+            col.metric("Modelled probability of an up move", f"{row['probability_up']:.0%}")
+            col.caption(
+                f"Illustrative 95% residual range: {row['lower_points']:+,.0f} to {row['upper_points']:+,.0f} points. "
+                f"Chronological test MAE: {row['mae_pct']:.2f}% vs historical-mean baseline {row['baseline_mae_pct']:.2f}%."
+            )
+            if not row["beats_baseline"]:
+                col.warning("Did not beat the simple historical-mean baseline on the held-out period.")
+            else:
+                col.success("Beat the simple historical-mean baseline on the held-out period.")
+
+    st.markdown("### How the prediction is produced")
     st.markdown("""
-    1. **Primary source:** open the exchange filing, RBI release, company announcement or original data behind the story.
-    2. **Expectation vs surprise:** markets react to how the news differs from what investors already expected—not simply whether the headline sounds good or bad.
-    3. **Index connection:** check whether the companies or sectors involved have meaningful weight in NIFTY 50. A company-specific headline may barely affect the index.
-    4. **Price confirmation:** compare NIFTY's move, market breadth, volume and India VIX before assuming the headline is driving the market.
+    - **Language handling:** character n-gram TF-IDF learns patterns from English, Devanagari Hindi and Roman-script Hinglish without requiring machine translation.
+    - **Return estimate:** Ridge regression estimates the next 1-, 2- or 5-session NIFTY percentage return from the text available at that point in time.
+    - **Direction estimate:** logistic regression estimates the historical probability of an up session / up horizon from the same text features.
+    - **Validation:** the most recent 20% of labelled headline sessions is held out chronologically. The page compares point-return MAE with a simple historical-mean baseline.
+    - **No causal claim:** the model learns associations in archived data. It cannot prove that a headline caused the move, and an event already expected by the market may have little incremental effect.
     """)
     st.warning(
-        "This is an educational headline-reading aid. It uses a small keyword dictionary and fixed event explanations; "
-        "it does not understand the full article, measure the actual market reaction, or produce a buy/sell recommendation."
+        "Do not trade from a headline score alone. Confirm the original report, publication time, constituent weights, "
+        "market breadth, India VIX, price/volume reaction and liquidity. The current RSS archive starts at deployment "
+        "and needs time or a licensed historical archive before this can become a dependable statistical model."
     )
-
-
-def headline_context(title, summary):
-    """Conservative rule-based explainer; it does not infer a buy/sell signal."""
-    text = (title + " " + summary).casefold()
-    rules = [
-        (("rbi", "repo rate", "interest rate", "inflation", "monetary policy", "central bank", "रेपो दर", "ब्याज दर", "मुद्रास्फीति", "मौद्रिक नीति"),
-         "Policy and rates: changes in rates or inflation can affect borrowing costs, bond yields and sector valuations. Check the actual policy decision and its effective date."),
-        (("earnings", "results", "profit", "revenue", "quarter", "guidance", "नतीजे", "मुनाफा", "कमाई", "तिमाही", "आय"),
-         "Company results: compare revenue, profit margins and management guidance with the previous period and market expectations. A headline alone does not show whether results beat expectations."),
-        (("fii", "fpi", "dii", "foreign investors", "fund flows", "विदेशी निवेशक", "निवेश प्रवाह"),
-         "Investor flows: institutional buying or selling can influence short-term demand and liquidity. Flow data by itself does not establish a durable trend."),
-        (("ipo", "listing", "public issue", "subscription", "आईपीओ", "लिस्टिंग", "सब्सक्रिप्शन"),
-         "IPO activity: distinguish subscription demand, issue pricing and post-listing performance. Strong subscription does not guarantee listing gains."),
-        (("crude", "oil price", "commodity", "gold", "metal", "कच्चा तेल", "सोना", "धातु"),
-         "Commodities: price moves can help producers and hurt users of the same input. Check which sectors have direct cost or revenue exposure."),
-        (("vix", "volatility", "options", "derivative", "futures", "अस्थिरता", "वायदा", "विकल्प"),
-         "Market risk: volatility measures the expected or realized size of price swings, not their direction. Check expiry, liquidity and the underlying index before interpreting derivatives data."),
-        (("tariff", "trade", "geopolit", "global market", "wall street", "fed", "टैरिफ", "व्यापार", "वैश्विक बाजार"),
-         "Global factors: overseas markets, trade policy and currency moves can affect risk appetite and Indian companies differently. Identify the specific transmission channel before drawing a conclusion."),
-        (("merger", "acquisition", "buyback", "dividend", "split", "bonus", "विलय", "अधिग्रहण", "बायबैक", "लाभांश"),
-         "Corporate action: verify the exchange filing, record date, terms and funding. The headline may omit conditions that determine the actual shareholder impact."),
-    ]
-    for terms, explanation in rules:
-        if any(term in text for term in terms):
-            return explanation
-    return "General market context: identify the company or index affected, the reported event, its timing and the source document. The direction and size of any price impact cannot be inferred from this headline alone."
-
 
 
 def render_translation_widget(title, summary="", source_language="en", key="translation"):
@@ -1017,14 +1071,11 @@ with st.sidebar:
 
 st.markdown('<div class="terminal-kicker">INDIA MARKETS · VOLATILITY · RISK ANALYTICS</div>', unsafe_allow_html=True)
 st.title("NIFTY VOLATILITY TERMINAL")
-st.write("A research dashboard for volatility forecasting, market headlines, European option analytics and exposure backtesting.")
+st.write("A research dashboard for volatility forecasting, multilingual news-to-index impact research, options analytics and exposure backtesting.")
 
-tabs = st.tabs(["Forecast", "Headline", "Options", "Risk backtest", "NSE Reports", "Market News"], key="sections", on_change="rerun")
+tabs = st.tabs(["Forecast", "News Impact Lab", "Options", "Risk backtest", "NSE Reports", "Market News"], key="sections", on_change="rerun")
 active = next(tab for tab in tabs if tab.open)
 with active:
-    if active is tabs[1]:
-        render_headline()
-        st.stop()
     if active is tabs[4]:
         render_nse_reports()
         st.stop()
@@ -1054,6 +1105,10 @@ with active:
     except (ValueError, TypeError, OverflowError) as error:
         st.warning(str(error))
         prices = None
+
+    if active is tabs[1]:
+        render_headline(prices)
+        st.stop()
 
     sessions = len(prices) if prices is not None else 0
     has_forecast = sessions >= MIN_FORECAST_SESSIONS
