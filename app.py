@@ -420,6 +420,79 @@ def render_headline(prices=None):
     b.metric("Negative cues detected", total_neg)
     st.caption("This is a transparent Hindi/English/Hinglish keyword screen, not a trained or validated sentiment model. Headlines may be duplicated, sarcastic, stale or already priced in.")
 
+    # Show the balance of detected directional cues as an intuitive likelihood-style
+    # indicator. These percentages are cue shares, NOT calibrated probabilities
+    # that NIFTY will rise or fall.
+    cue_total = total_pos + total_neg
+    if cue_total:
+        positive_share = 100.0 * total_pos / cue_total
+        adverse_share = 100.0 * total_neg / cue_total
+    else:
+        positive_share = adverse_share = 0.0
+
+    st.markdown("### Directional impact indicators")
+    st.caption(
+        "How the detected headline cues are split. These are sentiment shares, "
+        "not statistical odds or a guaranteed prediction of the next NIFTY move."
+    )
+    pos_col, neg_col = st.columns(2)
+    with pos_col:
+        st.markdown(
+            f"""
+            <div style="box-sizing:border-box;padding:16px 18px;border-radius:8px;
+                        border:1px solid rgba(46,204,113,.58);
+                        border-left:5px solid rgb(46,204,113);
+                        background:rgba(46,204,113,.13);">
+              <div style="color:#46cc71;font-size:14px;font-weight:700;">
+                ▲ POSITIVE IMPACT CUES
+              </div>
+              <div style="font-size:30px;font-weight:750;color:#f1f5f8;margin:5px 0;">
+                {positive_share:.1f}%
+              </div>
+              <div style="color:#d8e1e8;font-size:13px;">
+                {total_pos} positive cues out of {cue_total} directional cues
+              </div>
+              <div style="height:9px;background:rgba(255,255,255,.12);border-radius:8px;margin-top:12px;overflow:hidden;">
+                <div style="height:9px;width:{positive_share:.2f}%;background:#46cc71;border-radius:8px;"></div>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with neg_col:
+        st.markdown(
+            f"""
+            <div style="box-sizing:border-box;padding:16px 18px;border-radius:8px;
+                        border:1px solid rgba(255,92,92,.58);
+                        border-left:5px solid rgb(255,92,92);
+                        background:rgba(255,92,92,.13);">
+              <div style="color:#ff5c5c;font-size:14px;font-weight:700;">
+                ▼ ADVERSE IMPACT CUES
+              </div>
+              <div style="font-size:30px;font-weight:750;color:#f1f5f8;margin:5px 0;">
+                {adverse_share:.1f}%
+              </div>
+              <div style="color:#d8e1e8;font-size:13px;">
+                {total_neg} adverse cues out of {cue_total} directional cues
+              </div>
+              <div style="height:9px;background:rgba(255,255,255,.12);border-radius:8px;margin-top:12px;overflow:hidden;">
+                <div style="height:9px;width:{adverse_share:.2f}%;background:#ff5c5c;border-radius:8px;"></div>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    if cue_total == 0:
+        st.info("No positive or adverse keywords were detected. There is not enough directional headline evidence to calculate a cue split.")
+
+    with st.expander("How should I read these indicators?", expanded=False):
+        st.markdown(
+            "- **Positive share:** proportion of detected directional words classified as positive.\n"
+            "- **Adverse share:** proportion classified as negative or risk-related.\n"
+            "- A 60% / 40% split means the headline language leans positive; it does **not** mean there is a 60% chance NIFTY will rise.\n"
+            "- Headline impact depends on the event's importance, affected index constituents, market expectations, timing and whether the news is already priced in."
+        )
+
     with st.expander("Headlines contributing to this view", expanded=True):
         for item in relevant[:12]:
             title = str(item.get("title", "Untitled"))
