@@ -1,4 +1,4 @@
-name: Deploy NIFTY Volatility Lab
+name: Deploy NIFTY Volatility Lab # multilingual news impact archive
 on:
   push:
     branches: [main]
