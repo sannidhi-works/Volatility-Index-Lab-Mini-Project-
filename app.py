@@ -1143,9 +1143,9 @@ with st.sidebar:
     st.caption("Controls retraining frequency during the historical simulation. 20 = relearn after every 20 sessions; 35 = every 35; 60 = every 60. Shorter intervals adapt sooner but take longer to calculate. Longer intervals are faster but keep the previous model fit longer. This changes historical estimates and accuracy scores—not your data or forecast horizon.")
     st.divider()
     if sys.platform == "emscripten":
-        st.markdown("[Download GitHub-ready source](./market-volatility.zip)")
+        st.markdown("[Download source code for Open Source](./market-volatility.zip)")
     else:
-        st.download_button("Download GitHub-ready source", source_archive(), "market-volatility.zip",
+        st.download_button("Download source code for Open Source", source_archive(), "market-volatility.zip",
                            mime="application/zip")
 
 st.markdown('<div class="terminal-kicker">INDIA MARKETS · VOLATILITY · RISK ANALYTICS</div>', unsafe_allow_html=True)
