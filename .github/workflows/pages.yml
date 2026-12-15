@@ -11,7 +11,7 @@ permissions:
   id-token: write
 concurrency:
   group: github-pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -36,7 +36,19 @@ jobs:
             echo "No new archive rows to commit."
           else
             git commit -m "Archive timestamped market headlines"
-            git push
+            # A user commit may land after checkout while the feed is being collected.
+            # Rebase the archive commit onto the latest main before pushing.
+            for attempt in 1 2 3; do
+              git pull --rebase origin main
+              if git push; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                echo "Could not push headline archive after 3 attempts." >&2
+                exit 1
+              fi
+              sleep 2
+            done
           fi
       - name: Build browser app
         run: python3 scripts/build_browser.py
