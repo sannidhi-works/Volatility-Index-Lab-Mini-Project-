@@ -15,7 +15,7 @@ def main():
     names = [
         "app.py", "README.md", "render.yaml", "requirements.txt", "requirements-nlp.txt",
         ".gitignore", ".python-version", ".streamlit/config.toml", ".github/workflows/pages.yml",
-        "browser/index.html", "news.json",
+        "browser/index.html", "news.json", "news_archive.jsonl",
     ]
     news_path = root / "news.json"
     if not news_path.exists():
