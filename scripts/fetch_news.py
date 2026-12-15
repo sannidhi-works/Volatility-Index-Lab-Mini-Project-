@@ -13,26 +13,22 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "news.json"
 FEEDS = [
-    {
-        "source": "Business Standard Hindi",
-        "language": "Hindi",
-        "url": "https://hindi.business-standard.com/rss/markets/stock-market.xml",
-    },
-    {
-        "source": "Moneycontrol Hindi",
-        "language": "Hindi",
-        "url": "https://hindi.moneycontrol.com/news/rss/feeds/markets.xml",
-    },
-    {
-        "source": "Zee Business",
-        "language": "English",
-        "url": "https://www.zeebiz.com/latest.xml",
-    },
-    {
-        "source": "CNBC Market Insider",
-        "language": "English",
-        "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20409666",
-    },
+    {"source": "Business Standard Hindi · Markets", "language": "Hindi",
+     "url": "https://hindi.business-standard.com/rss/markets/stock-market.xml"},
+    {"source": "Business Standard Hindi · Economy", "language": "Hindi",
+     "url": "https://hindi.business-standard.com/rss/economy.xml"},
+    {"source": "BBC Hindi", "language": "Hindi",
+     "url": "https://feeds.bbci.co.uk/hindi/rss.xml"},
+    {"source": "Aaj Tak Hindi", "language": "Hindi",
+     "url": "https://www.aajtak.in/rssfeeds?id=home"},
+    {"source": "Business Standard · Markets", "language": "English",
+     "url": "https://www.business-standard.com/rss/markets-106.rss"},
+    {"source": "Mint · Markets", "language": "English",
+     "url": "https://www.livemint.com/rss/markets"},
+    {"source": "CNBC Market Insider", "language": "English",
+     "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20409666"},
+    {"source": "Zee Business", "language": "English",
+     "url": "https://www.zeebiz.com/latest.xml"},
 ]
 
 
