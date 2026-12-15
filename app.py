@@ -373,11 +373,51 @@ def render_headline(prices=None):
         bias = "Mixed / unclear headline bias"
         plain = "The current headlines do not point clearly in one direction."
     st.markdown("### What the headlines are saying")
-    a, b, c = st.columns(3)
-    a.metric("Headline tone", bias)
-    b.metric("Positive cues", total_pos)
-    c.metric("Negative cues", total_neg)
-    st.write(plain)
+    # A full-width tone card keeps the complete explanation visible instead of
+    # allowing Streamlit's metric component to ellipsize long sentiment labels.
+    if balance > 0.12:
+        tone_color = "46, 204, 113"
+        tone_border = "rgba(46, 204, 113, .58)"
+        tone_background = "rgba(46, 204, 113, .13)"
+        tone_icon = "▲"
+    elif balance < -0.12:
+        tone_color = "255, 92, 92"
+        tone_border = "rgba(255, 92, 92, .58)"
+        tone_background = "rgba(255, 92, 92, .13)"
+        tone_icon = "▼"
+    else:
+        tone_color = "255, 184, 77"
+        tone_border = "rgba(255, 184, 77, .58)"
+        tone_background = "rgba(255, 184, 77, .13)"
+        tone_icon = "◆"
+    st.markdown(
+        f"""
+        <div style="
+            width:100%; box-sizing:border-box; padding:18px 22px;
+            border:1px solid {tone_border}; border-left:5px solid rgb({tone_color});
+            border-radius:7px; background:{tone_background};
+            white-space:normal; overflow-wrap:anywhere;
+        ">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px;">
+            <span style="font-size:15px; font-weight:700; color:rgb({tone_color});">
+              {tone_icon}&nbsp; HEADLINE TONE
+            </span>
+            <span style="font-size:21px; line-height:1.35; font-weight:700;
+                         color:#f1f5f8; white-space:normal; overflow-wrap:anywhere;">
+              {bias}
+            </span>
+          </div>
+          <div style="margin-top:9px; font-size:15px; line-height:1.6;
+                      color:#d8e1e8; white-space:normal; overflow-wrap:anywhere;">
+            {plain}
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    a, b = st.columns(2)
+    a.metric("Positive cues detected", total_pos)
+    b.metric("Negative cues detected", total_neg)
     st.caption("This is a transparent Hindi/English/Hinglish keyword screen, not a trained or validated sentiment model. Headlines may be duplicated, sarcastic, stale or already priced in.")
 
     with st.expander("Headlines contributing to this view", expanded=True):
