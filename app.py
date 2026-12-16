@@ -890,7 +890,7 @@ def render_options(spot, forecast_inputs):
             for col, key in zip(greek_cols, greek_help):
                 col.metric(key, f"{analytic[key]:,.4f}", help=greek_help[key])
             st.info(
-                f"Plain English: this {kind.lower()} has a model premium of ₹{analytic['Price']:,.2f} per unit. "
+                f"Imp Note: This {kind.lower()} has a model premium of ₹{analytic['Price']:,.2f} per unit. "
                 f"Delta is {analytic['Delta']:.3f}; a 100-point index move would imply roughly "
                 f"₹{analytic['Delta'] * 100:,.2f} premium change per unit only as a small-move approximation. "
                 f"Theta is {analytic['Theta / calendar day']:.3f} per calendar day under unchanged inputs."
